@@ -1,0 +1,5 @@
+# Rendus et audio : la musique (Mixkit) s'utilise dans une vidéo mais ne se redistribue pas seule.
+export/
+*.wav
+*.m4a
+*.mp3

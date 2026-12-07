@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dealmarket — le deal, des deux côtés</title>
+<style>
+@font-face { font-family: "Geist"; src: url("fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+:root {
+  --ink: #161412; --canvas: #EDE9E3; --white: #FFFFFF; --muted: #857C73; --soft: #F3F0EB;
+  --line: #ECE7E0; --orange: #F26B1F; --ink-2: #2B2724; --ink-muted: #A39A90;
+}
+html, body { margin: 0; padding: 0; background: #d9d4cd; }
+body.render { background: var(--canvas); }
+#stage { position: relative; overflow: hidden; background: var(--canvas); font-family: "Geist", system-ui, sans-serif;
+  color: var(--ink); -webkit-font-smoothing: antialiased; font-feature-settings: "ss01" 0; margin: 0 auto; }
+#world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+#world div, #world svg, #world span { position: absolute; }
+#world span.i { position: static; }
+.t { white-space: nowrap; letter-spacing: -0.015em; line-height: 1; }
+.tab { font-variant-numeric: tabular-nums; }
+.mut { color: var(--muted); }
+svg.ic { overflow: visible; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+#hud { position: absolute; inset: 0; pointer-events: none; }
+#hud > div { position: absolute; }
+#cursor { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+#cursor svg { position: absolute; left: 0; top: 0; overflow: visible; filter: drop-shadow(0 2px 3px rgba(22,16,10,.28)); }
+#ui { font: 13px/1.4 system-ui, sans-serif; color: #3b352f; text-align: center; padding: 10px; }
+body.render #ui { display: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="world"></div>
+  <div id="hud"></div>
+  <div id="cursor"></div>
+</div>
+<div id="ui">Espace : lecture/pause · ← → : temps précédent/suivant · le son se lance au premier clic</div>
+<script>
+'use strict';
+/* =========================================================================
+   dealmarket — boucle de 14 s, 7 mesures à 120 BPM.
+   Tout est calculé depuis t dans seek(t) : aucune transition CSS, aucun
+   minuteur, aucun état conservé d'une image à l'autre.
+   ========================================================================= */
+const Q = new URLSearchParams(location.search);
+const VW = +(Q.get('w') || 1440), VH = +(Q.get('h') || 1440);
+const P = 14;              // période : 7 mesures × 4 temps × 0,5 s
+const BEAT = 0.5;
+const TAU = Math.PI * 2;
+const NNBSP = ' ';    // espace fine insécable avant % et €
+const MINUS = '−';
+const NBSP = '\u00A0';  // espace insécable normale avant les unités (min, m, h)
+
+/* ---------- couleurs ---------------------------------------------------- */
+const C = { ink: '#161412', white: '#FFFFFF', orange: '#F26B1F', gray: '#D4CDC3', tab: '#DED8CF',
+            soft: '#F3F0EB', muted: '#857C73', ink2: '#2B2724' };
+function hex2rgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function srgb2lin(c) { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+function lin2srgb(c) { c = c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055; return Math.round(Math.max(0, Math.min(1, c)) * 255); }
+function toLab(h) {
+  const [r, g, b] = hex2rgb(h).map(srgb2lin);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+          1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+          0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+}
+function fromLab([L, a, b]) {
+  const l = Math.pow(L + 0.3963377774 * a + 0.2158037573 * b, 3);
+  const m = Math.pow(L - 0.1055613458 * a - 0.0638541728 * b, 3);
+  const s = Math.pow(L - 0.0894841775 * a - 1.2914855480 * b, 3);
+  return 'rgb(' + lin2srgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s) + ',' +
+                  lin2srgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s) + ',' +
+                  lin2srgb(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s) + ')';
+}
+
+/* ---------- ressorts : réponse indicielle en forme close ---------------- */
+function spring(response, damping) { return { w: TAU / response, z: damping }; }
+const SP = {
+  morph: spring(0.42, 0.84), snap: spring(0.26, 0.86), soft: spring(0.55, 0.9), slow: spring(0.8, 0.95),
+  cam: spring(0.62, 0.97), camSlow: spring(0.85, 0.97), cur: spring(0.34, 0.9), curSlow: spring(0.55, 0.94),
+  press: spring(0.08, 1), rel: spring(0.2, 0.8), out: spring(0.13, 1), in: spring(0.3, 0.86),
+  lead: spring(0.22, 0.84), trail: spring(0.44, 0.88), drop: spring(0.34, 0.74), rubber: spring(0.34, 0.76),
+  pop: spring(0.3, 0.76), bar: spring(0.4, 0.82), roll: spring(0.26, 0.9),
+  col: spring(0.22, 1),     // couleur : plus rapide que la géométrie, sans dépassement (pas de teinte boueuse)
+  fold: spring(0.36, 0.92), // la fiche se replie sur son bouton
+  colF: spring(0.15, 1),    // bascule noir ↔ blanc / noir ↔ orange : deux images de demi-teinte, pas plus
+  knob: spring(0.24, 1), fast: spring(0.2, 1),
+  hand: spring(0.2, 1),     // la main qui suit sa trajectoire pendant le glissement
+};
+// Réponse d'un ressort parti du repos à un échelon unité, dt secondes après l'échelon.
+function step(dt, s) {
+  if (dt <= 0) return 0;
+  if (!s) return 1;                                 // saut instantané (élément caché)
+  const w = s.w, z = s.z;
+  if (z >= 1) { const x = w * dt; return 1 - Math.exp(-x) * (1 + x); }
+  const wd = w * Math.sqrt(1 - z * z), e = Math.exp(-z * w * dt);
+  return 1 - e * (Math.cos(wd * dt) + (z * w / wd) * Math.sin(wd * dt));
+}
+// Une valeur qui change de cible plusieurs fois = la somme d'un ressort par changement.
+// Les clés de la boucle précédente sont incluses : la fonction est périodique de période P.
+function track(keys, def) {
+  keys = keys.slice().sort((a, b) => a[0] - b[0]);
+  const n = keys.length;
+  return function (t) {
+    let v = keys[n - 1][1];
+    for (let c = -1; c <= 0; c++) {
+      let prev = keys[n - 1][1];
+      for (let i = 0; i < n; i++) {
+        const k = keys[i], d = k[1] - prev; prev = k[1];
+        if (d !== 0) v += d * step(t - (k[0] + c * P), k.length > 2 ? k[2] : def);
+      }
+    }
+    return v;
+  };
+}
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const wrap = t => ((t % P) + P) % P;
+
+/* ---------- construction du DOM ---------------------------------------- */
+const stage = document.getElementById('stage');
+stage.style.width = VW + 'px'; stage.style.height = VH + 'px';
+const world = document.getElementById('world');
+function el(parent, tag, cls, style, html) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (style) e.setAttribute('style', style);
+  if (html != null) e.innerHTML = html;
+  parent.appendChild(e);
+  return e;
+}
+const svgNS = 'http://www.w3.org/2000/svg';
+const ICON = {
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  minus: '<path d="M5 12h14"/>',
+  croissant: '<path d="M10.2 18H4.774a1.5 1.5 0 0 1-1.352-.97 11 11 0 0 1 .132-6.487"/><path d="M18 10.2V4.774a1.5 1.5 0 0 0-.97-1.352 11 11 0 0 0-6.486.132"/><path d="M18 5a4 3 0 0 1 4 3 2 2 0 0 1-2 2 10 10 0 0 0-5.139 1.42"/><path d="M5 18a3 4 0 0 0 3 4 2 2 0 0 0 2-2 10 10 0 0 1 1.42-5.14"/><path d="M8.709 2.554a10 10 0 0 0-6.155 6.155 1.5 1.5 0 0 0 .676 1.626l9.807 5.42a2 2 0 0 0 2.718-2.718l-5.42-9.807a1.5 1.5 0 0 0-1.626-.676"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  pin: '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M22 8c0-2.3-.8-4.3-2-6"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/><path d="M4 2C2.8 3.7 2 5.7 2 8"/>',
+  store: '<path d="M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5"/><path d="M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244"/><path d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05"/>',
+  pizza: '<path d="m12 14-1 1"/><path d="m13.75 18.25-1.25 1.42"/><path d="M17.775 5.654a15.68 15.68 0 0 0-12.121 12.12"/><path d="M18.8 9.3a1 1 0 0 0 2.1 7.7"/><path d="M21.964 20.732a1 1 0 0 1-1.232 1.232l-18-5a1 1 0 0 1-.695-1.232A19.68 19.68 0 0 1 15.732 2.037a1 1 0 0 1 1.232.695z"/>',
+  coffee: '<path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/>',
+  salad: '<path d="M19.496 12a2.5 2.5 0 0 0 .399-2.214A2 2 0 0 0 20.32 6.5 2 2 0 0 0 19 3a2 2 0 0 0-1.5.68 2 2 0 0 0-3.287.424 2.5 2.5 0 0 0-3.189 2.06A3 3 0 0 0 12 12l4-4"/><path d="M4 12a1 1 0 0 0-.99 1.133A9 9 0 0 0 12 21a9 9 0 0 0 8.99-7.867A1 1 0 0 0 20 12z"/><path d="M7 21h10"/><path d="M9.85 6.907A3.5 3.5 0 0 0 5.05 12"/>',
+  carrot: '<path d="M15 16a1 1 0 0 0-7-7q-4 4-5.987 12.385a.5.5 0 0 0 .602.602Q11 20 15 16l-3-3"/><path d="M15 9q4 4 7 0-3-4-7 0 4-4 0-7-4 3 0 7"/><path d="m8 15-2.58-2.58"/>',
+  walk: '<path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0"/><path d="M16 17h4"/><path d="M4 13h4"/>',
+};
+const STROKE = 2.1;   // épaisseur de trait identique pour toutes les icônes, en px monde
+function icon(name, size, color, extra) {
+  const sw = STROKE * 24 / size;
+  return '<svg class="ic" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" style="position:static;display:block;color:' + color + ';' + (extra || '') + '" stroke-width="' + sw.toFixed(3) + '">' + ICON[name] + '</svg>';
+}
+const D_SYMBOL = '<path fill-rule="evenodd" d="M60 36 H132 L111.22 72 H100 A12 12 0 0 0 88 84 V172 A12 12 0 0 0 100 184 H108.78 L88 220 H60 A16 16 0 0 1 44 204 V52 A16 16 0 0 1 60 36 Z M151.57 38.11 A92 92 0 0 1 132 220 H108.78 L129.57 184 H132 A52 56 0 0 0 132 72 H132 Z"/>';
+
+// Couches : la carte sous la forme, puis la forme, puis les contenus.
+const mapL = el(world, 'div', '', 'left:0;top:0');
+const shape = el(world, 'div', '', 'left:0;top:0');
+const knob = el(world, 'div', '', 'background:#fff;box-shadow:0 1px 2px rgba(40,28,18,.10),0 3px 8px rgba(40,28,18,.14)');
+const inside = el(world, 'div', '', 'left:0;top:0');   // contenus « dans » la forme (suivent l'appui)
+const outside = el(world, 'div', '', 'left:0;top:0');  // libellés satellites
+
+/* ---- 1. bouton « Nouvelle offre » (début et fin de boucle) ---- */
+const gBtn = el(inside, 'div', '', 'left:0;top:0');
+el(gBtn, 'div', 't', 'left:-104px;top:-15px;color:#fff;font-size:29px;font-weight:600;display:flex;align-items:center;gap:12px',
+   icon('plus', 28, '#fff') + '<span class="i">Nouvelle offre</span>');
+
+/* ---- 2. curseur « Remise » ---- */
+const gSl = el(inside, 'div', '', 'overflow:hidden');
+const slFill = el(gSl, 'div', '', 'left:0;top:0;bottom:0;background:var(--ink)');
+const slInk = el(gSl, 'div', '', 'left:0;top:0;right:0;bottom:0');
+const slWhite = el(gSl, 'div', '', 'left:0;top:0;right:0;bottom:0;color:#fff');
+function sliderText(layer, color) {
+  const a = el(layer, 'div', 't', 'left:32px;top:50%;margin-top:-14px;font-size:28px;font-weight:600;color:' + color, 'Remise');
+  const v = el(layer, 'div', 't tab', 'right:32px;top:50%;margin-top:-17px;font-size:34px;font-weight:650;color:' + color, '');
+  return v;
+}
+const slValInk = sliderText(slInk, C.ink), slValWhite = sliderText(slWhite, '#fff');
+inside.appendChild(gBtn);   // le libellé du bouton reste au-dessus du remplissage pendant qu'il s'efface
+
+/* ---- 3. interrupteur « Prévenir le quartier » ---- */
+const gTg = el(outside, 'div', '', 'left:0;top:0');
+el(gTg, 'div', '', 'right:-36px;top:-31px;width:0;height:0', '');
+const tgBlock = el(gTg, 'div', '', 'left:-318px;top:-33px;display:flex;align-items:center;gap:16px;width:330px;justify-content:flex-end');
+tgBlock.innerHTML = icon('bell', 34, C.ink) + '<div style="position:static"><div class="t" style="position:static;font-size:29px;font-weight:600">Prévenir le quartier</div>' +
+  '<div class="t mut" style="position:static;font-size:21px;font-weight:500;margin-top:10px">Clients à moins de 500' + NBSP + 'm</div></div>';
+
+/* ---- 4. onglets « Durée » ---- */
+const gTabs = el(outside, 'div', '', 'left:0;top:0');
+el(gTabs, 'div', 't mut', 'left:-238px;top:-92px;font-size:22px;font-weight:600', 'Durée de l’offre');
+const tabLabels = ['30' + NBSP + 'min', '1' + NBSP + 'h', '2' + NBSP + 'h'].map((s, i) =>
+  el(gTabs, 'div', 't', 'left:' + (-156 + 156 * i - 70) + 'px;width:140px;text-align:center;top:-13px;font-size:26px;font-weight:600', s));
+
+/* ---- 5. bouton « Publier l'offre » ---- */
+const gPub = el(inside, 'div', '', 'left:0;top:0');
+el(gPub, 'div', 't', 'left:-150px;width:300px;text-align:center;top:-15px;color:#fff;font-size:29px;font-weight:600', 'Publier l’offre');
+
+/* ---- 6. carte du quartier + repères ---- */
+function mapSVG() {
+  // Fond de carte de substitution : îlots, rues, un cours d'eau. Neutres chauds uniquement.
+  let s = '<svg width="1400" height="1400" viewBox="-700 -700 1400 1400" style="left:-700px;top:-700px">';
+  s += '<rect x="-700" y="-700" width="1400" height="1400" fill="#E6E1DA"/>';
+  s += '<path d="M-700 330 C-420 250 -260 420 0 380 S 420 250 700 300 L700 470 C 420 420 160 560 -60 540 S -420 420 -700 500 Z" fill="#D9D3CA"/>';
+  const streets = [
+    'M-700 -420 L700 -300', 'M-700 -60 L700 40', 'M-700 200 L700 240', 'M-520 -700 L-420 700', 'M-160 -700 L-120 330',
+    'M180 -700 L140 330', 'M470 -700 L520 700', 'M-700 -640 L-120 120', 'M60 -260 L700 -560',
+    'M-700 660 L700 618', 'M-300 548 L-276 700', 'M110 560 L132 700'];   // rive sud (visible en vertical)
+  for (const d of streets) s += '<path d="' + d + '" stroke="#F6F3EE" stroke-width="26" fill="none"/>';
+  const lanes = ['M-700 -240 L700 -150', 'M-340 -700 L-280 330', 'M330 -700 L320 330', 'M-700 90 L700 140', 'M-700 -540 L700 -440',
+    'M-80 548 L-66 700', 'M300 520 L318 700'];
+  for (const d of lanes) s += '<path d="' + d + '" stroke="#F1EDE7" stroke-width="12" fill="none"/>';
+  s += '<rect x="-300" y="-232" width="120" height="150" rx="10" fill="#DEDACF"/>';
+  s += '</svg>';
+  return s;
+}
+const gMap = el(mapL, 'div', '', 'left:0;top:0', mapSVG());
+el(gMap, 'div', 't', 'left:' + (VW < VH ? -298 : -334) + 'px;top:' + (VW < VH ? -48 : -46) + 'px;font-size:18px;font-weight:600;color:#A69D93;letter-spacing:.06em;transform:rotate(4.1deg);transform-origin:0 50%', 'RUE DU MARCHÉ');
+el(gMap, 'div', 't', 'left:150px;top:300px;font-size:18px;font-weight:600;color:#A69D93;letter-spacing:.06em', 'LE QUAI');
+const ring = el(gMap, 'div', '', 'border-radius:50%;border:3px solid var(--orange);background:rgba(242,107,31,.06)');
+const OTHER_PINS = [[-236, -150, '30', 'pizza'], [214, 128, '45', 'salad'], [196, -212, '25', 'coffee'], [-200, 196, '20', 'carrot']];
+const others = OTHER_PINS.map(([x, y, v, ic]) => {
+  const p = el(gMap, 'div', '', 'left:' + x + 'px;top:' + y + 'px;width:0;height:0');
+  el(p, 'div', 't', 'left:-62px;top:-24px;height:48px;padding:0 17px 0 7px;border-radius:24px;background:var(--ink);color:#fff;display:flex;align-items:center;gap:10px;font-size:22px;font-weight:650;box-shadow:0 6px 14px -6px rgba(22,16,10,.45)',
+    '<span class="i" style="display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:17px;background:#fff">' + icon(ic, 20, C.ink) + '</span><span class="i">' + MINUS + v + NNBSP + '%</span>');
+  return p;
+});
+const pinShadow = el(gMap, 'div', '', 'border-radius:50%;background:rgba(40,28,18,.22);filter:blur(5px)');
+const gPin = el(inside, 'div', '', 'left:0;top:0');
+el(gPin, 'div', '', 'left:-74px;top:-23px;width:46px;height:46px;border-radius:23px;background:#fff;display:flex;align-items:center;justify-content:center', icon('croissant', 26, C.ink));
+el(gPin, 'div', 't', 'left:-16px;top:-15px;color:#fff;font-size:30px;font-weight:700', MINUS + '60' + NNBSP + '%');
+const pinTail = el(gPin, 'div', '', 'left:-11px;top:30px;width:0;height:0;border-left:11px solid transparent;border-right:11px solid transparent;border-top:12px solid var(--orange)');
+
+/* ---- 7. fiche offre (client) ---- */
+const gCard = el(inside, 'div', '', 'left:-280px;top:-325px;width:560px;height:650px');
+const cardParts = [];
+function cpart(style, html, tin) { const e = el(gCard, 'div', '', style, html); cardParts.push([e, tin]); return e; }
+cpart('left:36px;top:36px;width:78px;height:78px;border-radius:22px;background:var(--soft);display:flex;align-items:center;justify-content:center', icon('croissant', 40, C.ink), 6.68);
+cpart('left:134px;top:42px', '<div class="t" style="position:static;font-size:27px;font-weight:600">Boulangerie Marchand</div>' +
+  '<div class="t mut" style="position:static;display:flex;align-items:center;gap:8px;font-size:21px;font-weight:500;margin-top:12px">' +
+  icon('pin', 20, C.muted) + '<span class="i">350' + NBSP + 'm</span><span class="i" style="margin:0 4px">·</span>' + icon('clock', 20, C.muted) + '<span class="i">encore 29' + NBSP + 'min</span></div>', 6.70);
+const badge = el(gCard, 'div', 't', 'right:36px;top:40px;height:46px;padding:0 16px;border-radius:23px;background:var(--orange);color:#fff;font-size:23px;font-weight:700;display:flex;align-items:center', MINUS + '60' + NNBSP + '%');
+cpart('left:36px;top:150px', '<div class="t" style="position:static;font-size:40px;font-weight:650;letter-spacing:-0.025em">Viennoiseries du jour</div>' +
+  '<div class="t mut" style="position:static;font-size:22px;font-weight:500;margin-top:14px">Croissants, pains au chocolat, chaussons</div>', 6.76);
+cpart('left:36px;top:262px;display:flex;align-items:baseline;gap:16px', '<span class="i t" style="font-size:68px;font-weight:700;letter-spacing:-0.035em">4,00' + NNBSP + '€</span>' +
+  '<span class="i t mut" style="font-size:28px;font-weight:500;text-decoration:line-through;text-decoration-thickness:2px">10,00' + NNBSP + '€</span>', 6.82);
+const places = cpart('right:36px;top:290px;width:200px;height:30px;clip-path:inset(-5px -6px -7px -6px)', '', 6.86);
+const placesA = el(places, 'div', 't', 'right:0;top:0;font-size:23px;font-weight:600', '3 places');
+const placesB = el(places, 'div', 't', 'right:0;top:0;font-size:23px;font-weight:600', '1 place');
+cpart('left:36px;right:36px;top:362px;height:2px;background:var(--line)', '', 6.88);
+cpart('left:36px;top:418px', '<div class="t" style="position:static;font-size:26px;font-weight:600">Quantité</div>', 6.90);
+const stepper = cpart('right:36px;top:400px;width:180px;height:68px;border-radius:34px;background:var(--soft)', '', 6.92);
+el(stepper, 'div', '', 'left:22px;top:23px', icon('minus', 22, C.muted));
+const plusBtn = el(stepper, 'div', '', 'left:126px;top:12px;width:44px;height:44px;border-radius:22px;background:#fff;box-shadow:0 1px 3px rgba(40,28,18,.14)');
+el(plusBtn, 'div', '', 'left:11px;top:11px', icon('plus', 22, C.ink));
+const qtyBox = el(stepper, 'div', '', 'left:70px;top:10px;width:42px;height:48px;clip-path:inset(0)');
+const qtyA = el(qtyBox, 'div', 't tab', 'left:6px;width:30px;text-align:center;top:11px;font-size:28px;font-weight:650', '1');
+const qtyB = el(qtyBox, 'div', 't tab', 'left:6px;width:30px;text-align:center;top:11px;font-size:28px;font-weight:650', '2');
+const ctaBg = el(inside, 'div', '', 'left:-248px;top:201px;width:496px;height:88px;border-radius:44px;background:var(--ink)');
+const gCta = el(inside, 'div', '', 'left:0;top:245px');      // libellé du bouton, survit au repli
+const ctaRow = el(gCta, 'div', 't', 'left:-160px;width:320px;top:-15px;color:#fff;font-size:29px;font-weight:600;display:flex;justify-content:center;gap:0');
+ctaRow.innerHTML = '<span class="i">Réserver ·&nbsp;</span><span class="i tab" style="position:relative;display:inline-block;clip-path:inset(-6px -2px -8px -2px)"></span><span class="i tab">,00' + NNBSP + '€</span>';
+const ctaNum = ctaRow.children[1];
+const ctaA = el(ctaNum, 'span', 'tab', 'position:relative;display:inline-block', '4');
+const ctaB = el(ctaNum, 'span', 'tab', 'left:0;top:0', '8');
+
+/* ---- 8. chargement, coche, « C'est réservé » ---- */
+const gLoad = el(inside, 'div', '', 'left:0;top:245px');
+gLoad.innerHTML = '<svg width="56" height="56" viewBox="-28 -28 56 56" style="left:-28px;top:-28px;overflow:visible"><circle r="21" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="4.5"/><circle id="arc" r="21" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="40 200"/></svg>';
+const arc = gLoad.querySelector('#arc');
+const gCheck = el(inside, 'div', '', 'left:0;top:245px');
+gCheck.innerHTML = '<svg width="44" height="44" viewBox="0 0 24 24" style="left:-22px;top:-22px;overflow:visible" fill="none" stroke="#fff" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"><path id="ck" d="M20 6 9 17l-5-5" pathLength="1" stroke-dasharray="1 1"/></svg>';
+const ck = gCheck.querySelector('#ck'), ckSvg = gCheck.firstChild;
+const gDone = el(inside, 'div', 't', 'left:-96px;top:230px;color:#fff;font-size:29px;font-weight:600', 'C’est réservé');
+
+/* ---- 9. code de retrait ---- */
+const gCode = el(inside, 'div', '', 'left:0;top:110px');
+const codeLab = el(gCode, 'div', 't mut', 'left:-150px;width:300px;text-align:center;top:-120px;font-size:23px;font-weight:600', 'Ton code de retrait');
+const codeLetters = ['7', 'K', '4', 'P'].map((ch, i) => el(gCode, 'div', 't', 'left:' + (-150 + 75 * i) + 'px;width:75px;text-align:center;top:-56px;font-size:116px;font-weight:700;letter-spacing:0', ch));
+const codeCap = el(gCode, 'div', 't mut', 'left:-220px;width:440px;text-align:center;top:92px;font-size:22px;font-weight:500', 'À montrer au comptoir · avant 17' + NBSP + 'h' + NBSP + '28');
+
+/* ---- 10. Dynamic Island ---- */
+const gIsC = el(inside, 'div', '', 'left:0;top:-60px');
+el(gIsC, 'div', '', 'left:-113px;top:-21px;width:42px;height:42px;border-radius:21px;background:var(--ink-2);display:flex;align-items:center;justify-content:center', icon('croissant', 22, '#fff'));
+el(gIsC, 'div', 't tab', 'right:-104px;top:-13px;color:#fff;font-size:27px;font-weight:600', '29:58');
+const gIsE = el(inside, 'div', '', 'left:0;top:-30px');
+el(gIsE, 'div', '', 'left:-252px;top:-62px;width:62px;height:62px;border-radius:18px;background:var(--ink-2);display:flex;align-items:center;justify-content:center', icon('croissant', 32, '#fff'));
+el(gIsE, 'div', 't', 'left:-172px;top:-58px;color:#fff;font-size:24px;font-weight:600', 'Boulangerie Marchand');
+el(gIsE, 'div', 't', 'left:-172px;top:-24px;color:var(--ink-muted);font-size:20px;font-weight:500', 'Retrait · code 7K4P');
+const isTimer = el(gIsE, 'div', 't tab', 'left:112px;top:-60px;width:140px;height:44px;display:flex;justify-content:flex-end;color:#fff;font-size:38px;font-weight:650');
+isTimer.innerHTML = '<span class="i">29:5</span><span class="i" style="position:relative;display:inline-block;clip-path:inset(-6px -2px -8px -2px)"></span>';
+const isRoll = isTimer.children[1];
+el(gIsE, 'div', 't', 'left:132px;width:120px;text-align:right;top:-14px;color:var(--ink-muted);font-size:17px;font-weight:500', 'restantes');
+const isT57 = el(isRoll, 'span', '', 'position:relative;display:inline-block', '7');
+const isT56 = el(isRoll, 'span', '', 'left:0;top:0', '6');
+const routeTrack = el(gIsE, 'div', '', 'left:-252px;top:34px;width:470px;height:6px;border-radius:3px;background:#3A3531');
+const routeFill = el(gIsE, 'div', '', 'left:-252px;top:34px;height:6px;border-radius:3px;background:var(--orange)');
+const routeDot = el(gIsE, 'div', '', 'top:28px;width:18px;height:18px;border-radius:9px;background:#fff;margin-left:-9px');
+el(gIsE, 'div', '', 'left:228px;top:24px', icon('store', 26, '#fff'));
+
+/* ---- 11. notification commerçant ---- */
+const gToast = el(inside, 'div', '', 'left:-290px;top:-96px;width:580px;height:132px');
+el(gToast, 'div', '', 'left:26px;top:26px;width:80px;height:80px;border-radius:20px;background:var(--ink)',
+   '<svg width="46" height="46" viewBox="0 0 256 256" style="left:17px;top:17px" fill="#fff">' + D_SYMBOL + '</svg>');
+el(gToast, 'div', 't mut', 'left:126px;top:28px;font-size:20px;font-weight:600', 'dealmarket');
+el(gToast, 'div', 't mut', 'right:28px;top:28px;font-size:19px;font-weight:500', 'maintenant');
+el(gToast, 'div', 't', 'left:126px;top:56px;font-size:26px;font-weight:650', 'Nouvelle réservation');
+el(gToast, 'div', 't mut', 'left:126px;top:92px;font-size:22px;font-weight:500', 'Viennoiseries ×2 · <b style="color:var(--ink);font-weight:650">+8,00' + NNBSP + '€</b>');
+
+/* ---- 12. graphique du jour ---- */
+const gChart = el(inside, 'div', '', 'left:-330px;top:-110px;width:660px;height:520px');
+const chHead = el(gChart, 'div', '', 'left:40px;top:38px', '<div class="t" style="position:static;font-size:30px;font-weight:650">Aujourd’hui</div>' +
+  '<div class="t mut" style="position:static;font-size:21px;font-weight:500;margin-top:12px">Clients par heure</div>');
+const chSum = el(gChart, 'div', '', 'right:40px;top:36px;text-align:right', '<div class="t" style="position:static;font-size:32px;font-weight:700;color:var(--orange)">+8,00' + NNBSP + '€</div>' +
+  '<div class="t mut" style="position:static;font-size:19px;font-weight:500;margin-top:10px">via dealmarket</div>');
+const BARS = [0.62, 0.86, 0.74, 0.6, 0.9, 0.72, 0.4, 0.26, 0.22, 0.36, 0.6];   // 8 h … 18 h
+const DEAL = [0, 0, 0, 0, 0, 0, 0.12, 0.2, 0.22, 0, 0];
+const BASE_Y = 448, MAXH = 260, BW = 38, X0 = 40, GAP = (580 - 11 * BW) / 10;
+const barEls = BARS.map((h, i) => el(gChart, 'div', '', 'left:' + (X0 + i * (BW + GAP)) + 'px;width:' + BW + 'px;border-radius:9px;background:#DCD5CB'));
+const dealEls = DEAL.map((h, i) => h ? el(gChart, 'div', '', 'left:' + (X0 + i * (BW + GAP)) + 'px;width:' + BW + 'px;border-radius:9px;background:var(--orange)') : null);
+const chAxis = el(gChart, 'div', '', 'left:0;top:0;width:660px;height:520px');
+[[0, '8' + NBSP + 'h'], [4, '12' + NBSP + 'h'], [8, '16' + NBSP + 'h']].forEach(([i, s]) =>
+  el(chAxis, 'div', 't mut', 'left:' + (X0 + i * (BW + GAP) - 31) + 'px;width:100px;text-align:center;top:' + (BASE_Y + 18) + 'px;font-size:19px;font-weight:500', s));
+const tip = el(gChart, 'div', '', 'left:0;top:0');
+el(tip, 'div', 't', 'left:-84px;top:-60px;width:168px;height:48px;border-radius:24px;background:var(--ink);color:#fff;font-size:21px;font-weight:600;display:flex;align-items:center;justify-content:center',
+   '16' + NBSP + 'h · +8,00' + NNBSP + '€');
+el(tip, 'div', '', 'left:-8px;top:-13px;width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-top:9px solid var(--ink)');
+
+/* ---- HUD : symbole de marque et côté du deal ---- */
+const hud = document.getElementById('hud');
+const HS = Math.min(VW, VH) / 1440 * 1.6;
+const hudLogo = el(hud, 'div', '', 'left:' + 56 * HS + 'px;top:' + 52 * HS + 'px',
+  '<svg width="' + 46 * HS + '" height="' + 46 * HS + '" viewBox="0 0 256 256" fill="' + C.ink + '">' + D_SYMBOL + '</svg>');
+const sideBox = el(hud, 'div', '', 'right:' + 56 * HS + 'px;top:' + 56 * HS + 'px;height:' + 40 * HS + 'px;width:' + 260 * HS + 'px');
+const sideLabels = ['Commerçant', 'Client'].map(s => el(sideBox, 'div', 't', 'position:absolute;right:0;top:0;height:' + 40 * HS + 'px;padding:0 ' + 18 * HS + 'px;border-radius:' + 20 * HS + 'px;' +
+  'border:' + 1.5 * HS + 'px solid rgba(22,20,18,.16);display:flex;align-items:center;gap:' + 10 * HS + 'px;font-size:' + 20 * HS + 'px;font-weight:600;color:' + C.ink,
+  '<span class="i" style="width:' + 9 * HS + 'px;height:' + 9 * HS + 'px;border-radius:50%;background:' + (s === 'Client' ? C.ink : C.orange) + '"></span>' + s));
+
+/* ---- curseur ---- */
+const cursorEl = document.getElementById('cursor');
+const CS = 1.75 * Math.min(VW, VH) / 1440;
+cursorEl.innerHTML = '<svg width="' + 26 * CS + '" height="' + 36 * CS + '" viewBox="0 0 26 36"><path d="M1.5 1.5 L1.5 27.2 L7.6 21.4 L12 31.3 L16.6 29.3 L12.3 19.6 L20.6 19.6 Z" fill="' + C.ink + '" stroke="#fff" stroke-width="2.1" stroke-linejoin="round"/></svg>';
+const curSvg = cursorEl.firstChild;
+
+/* =========================================================================
+   CHRONOLOGIE (secondes ; temps n = n × 0,5 s)
+   ========================================================================= */
+// --- la forme : une pose par état, chaque propriété ressort vers la cible ---
+const INK = C.ink, WHITE = C.white, OR = C.orange;
+// cs : ressort propre à la couleur (par défaut, celui de la pose)
+const poses = [
+  [0.10, SP.morph, { cx: 0, cy: 0, w: 560, h: 96, r: 30, col: WHITE, cs: SP.colF, sh: 1 }],   // curseur Remise
+  [2.20, null, { col: INK }],                                                           // invisible : le remplissage couvre tout à −60 %
+  [2.36, SP.morph, { cx: 134, w: 136, h: 80, r: 40, col: C.gray, cs: SP.col, sh: 0.25 }],   // interrupteur
+  [3.00, SP.snap, { col: OR, cs: SP.col }],                                                // allumé
+  [3.40, SP.morph, { cx: 0, w: 480, h: 80, r: 40, col: C.tab, cs: SP.col, sh: 0.15 }],      // onglets
+  [4.40, SP.morph, { cx: 0, w: 340, h: 84, r: 42, col: INK, cs: SP.colF, sh: 0.7 }],         // Publier
+  [5.00, null, { col: OR, cs: SP.colF }],                                              // le clic allume le bouton
+  [5.04, SP.morph, { w: 164, h: 64, r: 32, cy: -54, sh: 0.6 }],                         // repère soulevé
+  [5.28, SP.drop, { cy: 0 }],                                                           // il tombe
+  [6.50, SP.morph, { w: 560, h: 650, r: 40, col: WHITE, cs: SP.colF, sh: 1 }],               // fiche
+  [8.02, SP.fold, { cy: 245, w: 496, h: 88, r: 44, sh: 0.7 }],                          // la fiche (blanche) se replie sur son bouton
+  [8.22, SP.col, { col: INK }],                                                         // le liseré restant fond dans le bouton
+  [8.40, SP.snap, { w: 88, h: 88, r: 44 }],                                             // chargement
+  [9.00, SP.snap, { col: OR, cs: SP.colF }],                                                // succès
+  [9.06, SP.morph, { w: 330 }],                                                         // « C'est réservé »
+  [9.46, SP.morph, { cy: 110, w: 500, h: 330, r: 42, col: WHITE, cs: SP.colF, sh: 1 }],   // code
+  [10.46, SP.morph, { cy: -60, w: 250, h: 64, r: 32, col: INK, cs: SP.colF, sh: 0.6 }],   // île compacte
+  [10.98, SP.morph, { cy: -30, w: 560, h: 176, r: 52 }],                                // île ouverte
+  [11.96, SP.morph, { w: 580, h: 132, r: 34, col: WHITE, cs: SP.colF, sh: 1 }],           // notification
+  [12.50, SP.morph, { cy: 150, w: 660, h: 520, r: 40 }],                                // graphique
+  [13.46, SP.morph, { cx: 0, cy: 0, w: 320, h: 84, r: 42, col: INK, cs: SP.colF, sh: 0.7 }], // retour au bouton
+];
+function poseTracks(poses, props) {
+  const out = {};
+  for (const p of props) {
+    const keys = [];
+    for (const [t, s, o] of poses) if (o[p] !== undefined) keys.push([t, o[p], s]);
+    out[p] = track(keys);
+  }
+  return out;
+}
+const SH = poseTracks(poses, ['cx', 'cy', 'w', 'h', 'r', 'sh']);
+const colKeys = poses.filter(p => p[2].col).map(([t, s, o]) => [t, toLab(o.col), o.cs || s]);
+const SHL = [0, 1, 2].map(j => track(colKeys.map(([t, lab, s]) => [t, lab[j], s])));
+
+// --- caméra : un cadre monde par état ; zoom = cadre ajusté à la vue ---
+const cams = [   // [instant, ressort, centre x, centre y, cadre monde l × h]
+  [0.06, SP.cam, 10, 0, 800, 420], [1.20, SP.soft, 46, 0, 820, 420],
+  [2.32, SP.cam, -58, 0, 640, 400], [3.38, SP.cam, 0, -26, 620, 400],
+  [4.38, SP.cam, 0, 0, 540, 340], [5.00, SP.camSlow, 0, 12, 720, 720], [6.44, SP.cam, 0, 14, 880, 880, 720],   // en vertical, la fiche peut remplir la largeur
+  [7.98, SP.cam, 0, 245, 640, 340], [8.38, SP.cam, 0, 245, 380, 380], [9.02, SP.cam, 0, 245, 520, 340],
+  [9.42, SP.cam, 0, 110, 640, 480], [10.42, SP.cam, 0, -60, 430, 300],
+  [10.94, SP.cam, 0, -30, 700, 420], [11.92, SP.cam, 0, -30, 730, 420], [12.46, SP.cam, 0, 150, 790, 700],
+  [13.42, SP.cam, 0, 0, 520, 340],
+];
+const FIT = VW < VH ? 0.9 : 1;   // en vertical, le cadre se resserre un peu en largeur
+const zoomOf = (bw, bh) => Math.min(VW / (bw * FIT), VH / bh);
+const CAM = {
+  x: track(cams.map(c => [c[0], c[2], c[1]])),
+  y: track(cams.map(c => [c[0], c[3], c[1]])),
+  lz: track(cams.map(c => [c[0], Math.log(zoomOf(VW < VH && c[6] ? c[6] : c[4], c[5])), c[1]])),
+};
+
+// --- curseur (coordonnées monde de la pointe) ---
+// Glissement : la main accélère, file à vitesse constante — un cran de 5 % (49 px) par
+// double-croche, les crans tombent donc sur la grille de la musique — puis freine dans le
+// débordement élastique. Trajectoire échantillonnée en cibles serrées que la main suit (ressort).
+const GRAB = { x: -114, y: 10 };
+const DRAG_V = 49 / 0.125;                       // px/s
+const DR = { t0: 0.495, lin: 380, dec: 0.5 };     // début de la rampe, fin de la partie à vitesse constante (px), freinage (s)
+function dragDX(u) {
+  const tl = DR.lin / DRAG_V;
+  if (u <= 0) return 0;
+  if (u <= tl) return DRAG_V * u;
+  const v = Math.min(u - tl, DR.dec);
+  return DR.lin + DRAG_V * v - DRAG_V * v * v / (2 * DR.dec);
+}
+const dragMoves = [];
+for (let i = 1; i / 120 <= DR.lin / DRAG_V + DR.dec + 1e-9; i++) {
+  const u = i / 120;
+  dragMoves.push([DR.t0 + u, GRAB.x + dragDX(u), GRAB.y + 14 * Math.min(1, u / 1.3), SP.hand]);
+}
+const moves = [  // [début du mouvement, x, y, ressort]
+  [-0.5, 22, 16], [0.12, GRAB.x, GRAB.y, SP.cur],
+  ...dragMoves,
+  [2.44, 150, 14, SP.cur], [3.52, -152, 12, SP.cur], [4.56, 26, 16, SP.cur], [5.12, 170, 190, SP.curSlow],
+  [6.12, 8, 8, SP.cur], [7.06, 210, 96, SP.cur], [7.60, 40, 254, SP.cur], [8.24, 150, 340, SP.curSlow],
+  [9.60, 230, 330, SP.slow], [10.40, 250, 120, SP.slow], [11.94, 70, -22, SP.cur],
+  [12.62, 0, 0, SP.cur], [13.40, 22, 16, SP.cur],
+];
+// cible de survol de la barre 16 h, connue une fois le graphique posé
+const BAR16 = { x: -330 + X0 + 8 * (BW + GAP) + BW / 2, y: -110 + BASE_Y - (BARS[8] + DEAL[8]) * MAXH };
+moves[moves.length - 2][1] = BAR16.x + 6; moves[moves.length - 2][2] = BAR16.y + 14;
+const CUR = { x: track(moves.map(m => [m[0], m[1], m[3]])), y: track(moves.map(m => [m[0], m[2], m[3]])) };
+const clicks = [0.0, 3.0, 4.0, 5.0, 6.5, 7.5, 8.0, 12.5];
+const DRAG = [0.5, 2.0];
+const pressKeys = [];
+for (const c of clicks) { pressKeys.push([c, 1, SP.press], [c + 0.11, 0, SP.rel]); }
+pressKeys.push([DRAG[0], 1, SP.press], [DRAG[1], 0, SP.rel]);
+const PRESS = track(pressKeys);
+const shapePress = track([[0.0, 1, SP.press], [0.11, 0, SP.rel], [3.0, 1, SP.press], [3.11, 0, SP.rel],
+  [5.0, 1, SP.press], [5.11, 0, SP.rel], [6.5, 1, SP.press], [6.61, 0, SP.rel], [12.5, 1, SP.press], [12.61, 0, SP.rel]]);
+const ctaPress = track([[8.0, 1, SP.press], [8.11, 0, SP.rel]]);
+const plusPress = track([[7.5, 1, SP.press], [7.61, 0, SP.rel]]);
+
+// --- curseur « Remise » : manipulation directe ---
+const SL = { left: -280, W: 560, f0: 0.3, D: 150 };
+const rub = x => SL.D * (1 - 1 / (0.9 * x / SL.D + 1));
+const grabX = () => CUR.x(DRAG[0]);
+function sliderRaw(t) {          // pendant l'appui : la valeur vient de la position du curseur
+  const dx = CUR.x(t) - grabX();
+  const f = SL.f0 + dx / SL.W;
+  const over = Math.max(0, dx - (1 - SL.f0) * SL.W);
+  return { f: clamp(f, 0, 1), stretch: over > 0 ? rub(over) : 0 };
+}
+function slider(t) {
+  if (t < DRAG[0]) return { f: SL.f0, stretch: 0 };
+  if (t <= DRAG[1]) return sliderRaw(t);
+  const r = sliderRaw(DRAG[1]);                 // relâché : il revient depuis là où il était
+  return { f: r.f, stretch: r.stretch * (1 - step(t - DRAG[1], SP.rubber)) };
+}
+const pct = f => clamp(Math.round((20 + (f - SL.f0) * 40 / (1 - SL.f0)) / 5) * 5, 20, 60);   // −20 % … −60 %, par crans de 5
+
+// --- bouton rond de l'interrupteur → indicateur des onglets (deux bords, deux ressorts) ---
+const TG = { l: 66, r: 202 }, SEG = i => [-234 + 156 * i, -234 + 156 * (i + 1)];
+const KN = {
+  L: track([[2.30, 72, null], [3.0, 128, SP.trail], [3.40, SEG(2)[0], SP.morph], [4.0, SEG(0)[0], SP.lead]]),
+  R: track([[2.30, 140, null], [3.0, 196, SP.lead], [3.40, SEG(2)[1], SP.morph], [4.0, SEG(0)[1], SP.trail]]),
+  cy: track([[2.30, 0, null]]),
+  vis: track([[2.46, 1, SP.in], [4.40, 0, SP.knob]]),
+};
+
+// --- apparitions : chaque contenu a ses propres temps d'entrée et de sortie ---
+function vis(tin, tout, sIn, sOut) { return track([[tin, 1, sIn || SP.in], [tout, 0, sOut || SP.out]]); }
+const V = {
+  btn: vis(13.58, 0.06), tg: vis(2.52, 3.36), tabs: vis(3.52, 4.36), pub: vis(4.54, 5.02),
+  map: vis(5.10, 6.60, SP.soft, SP.snap), pin: vis(5.18, 6.50), card: vis(6.66, 8.0), cta: vis(6.92, 8.38, SP.fast),
+  ctaBg: track([[6.92, 1, SP.fast], [8.62, 0, null]]), ctaRise: track([[6.92, 1, SP.in], [9.0, 0, null]]),    // disparaît quand la forme est devenue noire dessous
+  load: vis(8.46, 8.98), check: vis(9.0, 9.42), done: vis(9.14, 9.42), code: vis(9.56, 10.40), cap: vis(10.0, 10.40),
+  isC: vis(10.60, 10.96), isE: vis(11.10, 11.92), toast: vis(12.08, 12.48), chart: vis(12.62, 13.40), tip: vis(13.02, 13.40),
+  sideM: track([[0, 1], [5.40, 0, SP.out], [11.92, 1, SP.in]]), sideC: track([[0, 0], [5.48, 1, SP.in], [11.88, 0, SP.out]]),
+};
+const cardIn = cardParts.map(([e, tin]) => vis(tin, 8.0));
+const badgePop = track([[7.0, 1, SP.pop], [8.0, 0, SP.out]]);
+const pinPops = [5.92, 6.0, 6.08, 6.16].map(t0 => track([[t0, 1, SP.pop], [6.56, 0, SP.out]]));
+const ringT = 5.5;
+const qty = track([[7.52, 1, SP.roll], [9.2, 0, null]]), cta8 = track([[7.56, 1, SP.roll], [9.2, 0, null]]);
+const slText = track([[0.28, 1, SP.in], [2.30, 0, SP.out]]);
+const codeIn = [9.56, 9.68, 9.80, 9.92].map(t0 => vis(t0, 10.40, SP.pop));
+const isTick = track([[11.5, 1, SP.roll], [12.6, 0, null]]);
+const routeK = track([[11.10, 0.06, SP.soft], [11.5, 0.2, SP.drop]]);
+const barIn = BARS.map((h, i) => track([[12.60 + i * 0.026, 1, SP.bar], [13.40, 0, SP.out]]));
+const dealIn = DEAL.map((h, i) => h ? track([[i === 8 ? 12.96 : 12.84 + (i - 6) * 0.05, 1, SP.pop], [13.40, 0, SP.out]]) : null);
+
+/* =========================================================================
+   seek(t)
+   ========================================================================= */
+function px(v) { return v.toFixed(2) + 'px'; }
+function show(e, v, blurMax, extra) {      // fondu + flou court pour les contenus qui changent
+  const k = clamp(v, 0, 1.2);
+  e.style.opacity = clamp(v, 0, 1).toFixed(3);
+  const b = (1 - clamp(v, 0, 1)) * (blurMax == null ? 7 : blurMax);
+  e.style.filter = b > 0.05 ? 'blur(' + b.toFixed(2) + 'px)' : 'none';
+  e.style.visibility = v > 0.002 ? 'visible' : 'hidden';
+  return k;
+}
+function seek(T) {
+  const t = wrap(T);
+  // ---- forme ----
+  const sl = slider(t);
+  let cx = SH.cx(t), cy = SH.cy(t), w = SH.w(t), h = SH.h(t), r = SH.r(t);
+  // l'étirement du curseur s'ajoute à la forme, ancré à gauche
+  w += sl.stretch; cx += sl.stretch / 2; h *= 1 - 0.12 * sl.stretch / SL.D;
+  const ps = 1 - 0.035 * shapePress(t);
+  const W = w * ps, H = h * ps, R = Math.min(r * ps, H / 2, W / 2);
+  const sx0 = cx - W / 2, sy0 = cy - H / 2;
+  shape.style.left = px(sx0); shape.style.top = px(sy0);
+  shape.style.width = px(W); shape.style.height = px(H); shape.style.borderRadius = px(R);
+  const lab = SHL.map(f => f(t));
+  shape.style.background = fromLab(lab);
+  const sa = clamp(SH.sh(t), 0, 1);
+  shape.style.boxShadow = '0 1px 2px rgba(40,28,18,' + (0.06 * sa).toFixed(3) + '),0 12px 26px -8px rgba(40,28,18,' + (0.14 * sa).toFixed(3) +
+    '),0 34px 64px -22px rgba(40,28,18,' + (0.2 * sa).toFixed(3) + ')';
+  const pressT = 'translate(' + px(cx) + ',' + px(cy) + ') scale(' + ps.toFixed(4) + ') translate(' + px(-cx) + ',' + px(-cy) + ')';
+  inside.style.transform = pressT;
+
+  // ---- 1. bouton ----
+  show(gBtn, V.btn(t));
+  gBtn.style.transform = 'translate(' + px(cx) + ',' + px(cy) + ')';
+  // ---- 2. curseur Remise ----
+  show(gSl, t > 0.09 && t < 2.6 ? 1 : 0, 0);   // le remplissage, lui, s'arrête à 2,36 s (la forme est noire dessous)
+  gSl.style.left = px(cx - W / 2); gSl.style.top = px(cy - H / 2); gSl.style.width = px(W); gSl.style.height = px(H);
+  gSl.style.borderRadius = px(R);
+  const intro = clamp(step(t - 0.1, SP.morph), 0, 1.05);
+  const fillW = Math.max(2 * R, lerp(320, sl.f * SL.W + sl.stretch, intro)) * ps;
+  slFill.style.width = px(fillW); slFill.style.borderRadius = px(R);
+  slFill.style.opacity = (t > 0.09 && t < 2.36 ? 1 : 0).toFixed(3);
+  const v = MINUS + pct(sl.f) + NNBSP + '%';
+  if (slValInk.textContent !== v) { slValInk.textContent = v; slValWhite.textContent = v; }
+  slWhite.style.clipPath = 'inset(0 ' + px(Math.max(0, W - fillW)) + ' 0 0)';
+  slInk.style.clipPath = 'inset(0 0 0 ' + px(fillW) + ')';
+  const st = slText(t);
+  show(slInk, st, 6); show(slWhite, st, 6);
+  // ---- 3. interrupteur + 4. onglets : le bouton rond ----
+  const kv = KN.vis(t), kL = KN.L(t), kR = KN.R(t), kh = 68;
+  show(knob, kv, 3);
+  const kk = clamp(kv, 0, 1), wl = toLab(WHITE);
+  knob.style.background = fromLab([0, 1, 2].map(j => lerp(lab[j], wl[j], kk)));
+  knob.style.left = px(kL); knob.style.width = px(Math.max(kh * 0.6, kR - kL)); knob.style.top = px(-kh / 2);
+  knob.style.height = px(kh); knob.style.borderRadius = px(kh / 2);
+  {  // le bouton rond vit dans la forme : rogné par elle quand elle se resserre
+    const kw = Math.max(kh * 0.6, kR - kL);
+    const it = Math.max(0, sy0 + kh / 2), ib = Math.max(0, kh / 2 - (sy0 + H));
+    const il = Math.max(0, sx0 - kL), ir = Math.max(0, kL + kw - (sx0 + W));
+    knob.style.clipPath = 'inset(' + px(it) + ' ' + px(ir) + ' ' + px(ib) + ' ' + px(il) + ' round ' + px(R) + ')';
+  }
+  show(gTg, V.tg(t));
+  show(gTabs, V.tabs(t));
+  // ---- 5. Publier ----
+  show(gPub, V.pub(t)); gPub.style.transform = 'translate(' + px(cx) + ',' + px(cy) + ')';
+  // ---- 6. carte, repère ----
+  const mv = V.map(t);
+  show(gMap, mv, 10);
+  gMap.style.transform = 'scale(' + (1.06 - 0.06 * clamp(mv, 0, 1)).toFixed(4) + ')';
+  const rk = step(t - ringT, SP.slow);
+  const rr = 40 + 222 * rk;
+  ring.style.left = px(-rr); ring.style.top = px(-rr); ring.style.width = px(2 * rr); ring.style.height = px(2 * rr);
+  ring.style.opacity = (t > ringT ? (1 - 0.55 * rk) : 0).toFixed(3);
+  others.forEach((p, i) => { const k = pinPops[i](t); p.style.transform = 'scale(' + Math.max(0, k).toFixed(4) + ')'; p.style.opacity = clamp(k * 1.5, 0, 1).toFixed(3); });
+  const lift = clamp(-cy / 54, 0, 1.2);
+  pinShadow.style.left = px(-38 - 14 * lift); pinShadow.style.width = px(76 + 28 * lift);
+  pinShadow.style.top = px(34); pinShadow.style.height = px(14);
+  pinShadow.style.opacity = (clamp(V.pin(t), 0, 1) * (1 - 0.6 * lift)).toFixed(3);
+  show(gPin, V.pin(t), 4); gPin.style.transform = 'translate(' + px(cx) + ',' + px(cy) + ')';
+  // ---- 7. fiche ----
+  cardParts.forEach(([e], i) => show(e, cardIn[i](t)));
+  const bp = badgePop(t);
+  badge.style.transform = 'scale(' + clamp(bp, 0, 1.2).toFixed(4) + ')'; badge.style.opacity = clamp(bp * 1.4, 0, 1).toFixed(3);
+  // le contenu de la fiche reste dans la forme pendant qu'elle s'ouvre
+  gCard.style.clipPath = 'inset(' + px(Math.max(0, sy0 + 325)) + ' ' + px(Math.max(0, 280 - (sx0 + W))) + ' ' + px(Math.max(0, 325 - (sy0 + H))) + ' ' + px(Math.max(0, sx0 + 280)) + ' round ' + px(R) + ')';
+  const q = qty(t);
+  qtyA.style.transform = 'translateY(' + px(-30 * q) + ')'; qtyA.style.opacity = clamp(1 - q * 1.6, 0, 1).toFixed(3);
+  qtyB.style.transform = 'translateY(' + px(30 * (1 - q)) + ')'; qtyB.style.opacity = clamp(q * 1.6 - 0.3, 0, 1).toFixed(3);
+  placesA.style.transform = qtyA.style.transform; placesA.style.opacity = qtyA.style.opacity;
+  placesB.style.transform = qtyB.style.transform; placesB.style.opacity = qtyB.style.opacity;
+  plusBtn.style.transform = 'scale(' + (1 - 0.12 * plusPress(t)).toFixed(4) + ')';
+  const ctaV = V.cta(t);
+  show(ctaBg, V.ctaBg(t), 0);
+  const cp = 1 - 0.03 * ctaPress(t), ry = 18 * (1 - clamp(V.ctaRise(t), 0, 1.2));
+  ctaBg.style.transform = 'translateY(' + px(ry) + ') scale(' + cp.toFixed(4) + ')';
+  {  // rognage par la forme, exprimé dans le repère du bouton (avant son échelle d'appui)
+    const bx = -248 * cp, by = 245 + ry - 44 * cp, bw = 496 * cp, bh = 88 * cp;   // rectangle affiché du bouton
+    const it = Math.max(0, sy0 - by) / cp, ib = Math.max(0, by + bh - (sy0 + H)) / cp;
+    const il = Math.max(0, sx0 - bx) / cp, ir = Math.max(0, bx + bw - (sx0 + W)) / cp;
+    ctaBg.style.clipPath = 'inset(' + px(it) + ' ' + px(ir) + ' ' + px(ib) + ' ' + px(il) + ' round ' + px(R / cp) + ')';
+  }
+  show(gCta, ctaV);
+  gCta.style.transform = 'translateY(' + px(ry) + ') scale(' + cp.toFixed(4) + ')';
+  const c8 = cta8(t);
+  ctaA.style.transform = 'translateY(' + px(-30 * c8) + ')'; ctaA.style.opacity = clamp(1 - c8 * 1.6, 0, 1).toFixed(3);
+  ctaB.style.transform = 'translateY(' + px(30 * (1 - c8)) + ')'; ctaB.style.opacity = clamp(c8 * 1.6 - 0.3, 0, 1).toFixed(3);
+  // ---- 8. chargement / coche ----
+  show(gLoad, V.load(t), 3);
+  const la = (t - 8.4) * 400;
+  arc.setAttribute('transform', 'rotate(' + la.toFixed(2) + ')');
+  arc.setAttribute('stroke-dasharray', (34 + 26 * Math.sin((t - 8.4) * 7)).toFixed(2) + ' 200');
+  show(gCheck, V.check(t), 0);
+  const dk = clamp(step(t - 9.0, SP.snap), 0, 1);
+  ck.setAttribute('stroke-dashoffset', (1 - dk).toFixed(4));
+  ckSvg.style.transform = 'translateX(' + px(-124 * clamp(step(t - 9.06, SP.morph), 0, 1.05)) + ')';
+  show(gDone, V.done(t));
+  // ---- 9. code ----
+  show(codeLab, V.code(t)); show(codeCap, V.cap(t));
+  codeLetters.forEach((e, i) => { const k = codeIn[i](t); show(e, k, 8); e.style.transform = 'translateY(' + px(-26 * (1 - clamp(k, 0, 1))) + ')'; });
+  // ---- 10. île ----
+  show(gIsC, V.isC(t));
+  show(gIsE, V.isE(t));
+  const tk = isTick(t);
+  isT57.style.transform = 'translateY(' + px(-40 * tk) + ')'; isT57.style.opacity = clamp(1 - tk * 1.6, 0, 1).toFixed(3);
+  isT56.style.transform = 'translateY(' + px(40 * (1 - tk)) + ')'; isT56.style.opacity = clamp(tk * 1.6 - 0.3, 0, 1).toFixed(3);
+  const rkk = routeK(t);
+  routeFill.style.width = px(470 * rkk); routeDot.style.left = px(-252 + 470 * rkk);
+  // ---- 11. notification ----
+  show(gToast, V.toast(t));
+  // ---- 12. graphique ----
+  const chv = V.chart(t);
+  show(chHead, chv); show(chSum, chv); show(chAxis, chv);
+  gChart.style.clipPath = 'inset(' + px(Math.max(0, sy0 + 110)) + ' ' + px(Math.max(0, 330 - (sx0 + W))) + ' ' + px(Math.max(0, 410 - (sy0 + H))) + ' ' + px(Math.max(0, sx0 + 330)) + ' round ' + px(R) + ')';
+  BARS.forEach((hv, i) => {
+    const k = barIn[i](t), bh = Math.max(0, hv * MAXH * k);
+    const e = barEls[i];
+    e.style.top = px(BASE_Y - bh); e.style.height = px(bh); e.style.opacity = clamp(k * 3, 0, 1).toFixed(3);
+    if (dealEls[i]) {
+      const kd = dealIn[i](t), dh = Math.max(0, DEAL[i] * MAXH * kd);
+      const d = dealEls[i];
+      d.style.top = px(BASE_Y - bh - dh - (dh > 1 ? 5 : 0)); d.style.height = px(dh); d.style.opacity = clamp(kd * 3, 0, 1).toFixed(3);
+    }
+  });
+  const tv = V.tip(t);
+  show(tip, tv, 4);
+  tip.style.left = px(X0 + 8 * (BW + GAP) + BW / 2); tip.style.top = px(BASE_Y - (BARS[8] + DEAL[8]) * MAXH - 22);
+  tip.style.transform = 'translateY(' + px(8 * (1 - clamp(tv, 0, 1))) + ')';
+
+  // ---- caméra ----
+  const z = Math.exp(CAM.lz(t)), camx = CAM.x(t), camy = CAM.y(t);
+  world.style.transform = 'translate(' + px(VW / 2 - camx * z) + ',' + px(VH / 2 - camy * z) + ') scale(' + z.toFixed(5) + ')';
+  // ---- HUD ----
+  show(sideLabels[0], V.sideM(t), 4 * HS); show(sideLabels[1], V.sideC(t), 4 * HS);
+  // ---- curseur (espace écran, taille constante) ----
+  const wx = CUR.x(t), wy = CUR.y(t);
+  const sx = VW / 2 + (wx - camx) * z, sy = VH / 2 + (wy - camy) * z;
+  const pr = clamp(PRESS(t), 0, 1.1);
+  cursorEl.style.transform = 'translate(' + px(sx - 1.5 * CS) + ',' + px(sy - 1.5 * CS) + ')';
+  curSvg.style.transform = 'scale(' + (1 - 0.12 * pr).toFixed(4) + ')';
+  curSvg.style.transformOrigin = (1.5 * CS) + 'px ' + (1.5 * CS) + 'px';
+  return t;
+}
+
+/* ---------- événements sonores (lus par le script de mixage) ---------- */
+// x : position horizontale à l'écran, −1 (gauche) … 1 (droite), pour placer le son dans la stéréo.
+function screenX(wx, t) { return clamp((wx - CAM.x(t)) * Math.exp(CAM.lz(t)) / (VW / 2), -1, 1); }
+function soundEvents() {
+  const ev = [];
+  const cur = t => screenX(CUR.x(t), t), mid = t => screenX(SH.cx(t), t);
+  for (const c of clicks) ev.push({ t: c, k: 'click', x: cur(c) }, { t: c + 0.11, k: 'release', x: cur(c + 0.11) });
+  ev.push({ t: DRAG[0], k: 'grab', x: cur(DRAG[0]) }, { t: DRAG[1], k: 'release', x: cur(DRAG[1]) },
+          { t: DRAG[1] + 0.02, k: 'rubber', x: mid(DRAG[1]) });
+  // crans du curseur : à chaque changement de valeur affichée, mesuré sur la vraie trajectoire
+  let last = pct(slider(DRAG[0]).f), maxHit = false;
+  for (let t = DRAG[0]; t <= DRAG[1]; t += 0.0005) {
+    const s = slider(t), p = pct(s.f);
+    if (p !== last) { ev.push({ t, k: p === 60 ? 'detent-max' : 'detent', v: p, x: cur(t) }); last = p; }
+    if (!maxHit && s.stretch > 0.5) { maxHit = true; ev.push({ t, k: 'stretch', x: cur(t) }); }
+  }
+  ev.push({ t: 3.12, k: 'toggle', x: mid(3.12) }, { t: 4.06, k: 'tab', x: cur(4.06) });
+  // impact du repère : premier passage de la forme par sa position de repos après le lâcher
+  let tImp = 5.28; while (SH.cy(tImp) < 0 && tImp < 6) tImp += 0.0005;
+  ev.push({ t: tImp, k: 'drop', x: mid(tImp) }, { t: ringT, k: 'ring', x: 0 });
+  [5.92, 6.0, 6.08, 6.16].forEach((t, i) => ev.push({ t: t + 0.06, k: 'pin', v: i, x: screenX(OTHER_PINS[i][0], t + 0.06) }));
+  ev.push({ t: 6.6, k: 'open', x: 0 }, { t: 7.06, k: 'badge', x: screenX(230, 7.06) }, { t: 7.52, k: 'roll', x: cur(7.52) });
+  [8.5, 8.625, 8.75, 8.875].forEach((t, i) => ev.push({ t, k: 'spin', v: i, x: 0 }));   // le chargement tique en doubles-croches
+  ev.push({ t: 9.02, k: 'success', x: 0 });
+  [9.56, 9.68, 9.80, 9.92].forEach((t, i) => ev.push({ t: t + 0.05, k: 'letter', v: i, x: screenX(-112 + 75 * i, t + 0.05) }));
+  ev.push({ t: 10.52, k: 'island', x: 0 }, { t: 11.02, k: 'expand', x: 0 }, { t: 11.5, k: 'step', x: screenX(230, 11.5) },
+          { t: 12.02, k: 'notify', x: 0 });
+  BARS.forEach((h, i) => ev.push({ t: 12.62 + i * 0.026 + 0.05, k: 'bar', v: i, x: screenX(-330 + X0 + i * (BW + GAP) + BW / 2, 12.67 + i * 0.026) }));
+  ev.push({ t: 12.99, k: 'deal', x: screenX(BAR16.x, 12.99) }, { t: 13.04, k: 'tip', x: screenX(BAR16.x, 13.04) }, { t: 13.52, k: 'close', x: 0 });
+  return ev.sort((a, b) => a.t - b.t);
+}
+
+window.seek = seek; window.soundEvents = soundEvents; window.PERIOD = P;
+window.fontsReady = document.fonts.ready.then(() => true);
+
+/* ---------- lecture dans le navigateur (aperçu) ---------- */
+if (Q.has('render')) { document.body.classList.add('render'); seek(+Q.get('t') || 0); }
+else {
+  let playing = true, t0 = performance.now() / 1000, tPause = 0;
+  const audio = new Audio('export/dealmarket-audio.m4a'); audio.loop = true;
+  function frame() {
+    const now = performance.now() / 1000;
+    const tt = playing ? (audio.currentTime > 0 && !audio.paused ? audio.currentTime : now - t0) : tPause;
+    seek(tt);
+    requestAnimationFrame(frame);
+  }
+  document.addEventListener('keydown', e => {
+    if (e.code === 'Space') { playing = !playing; if (!playing) { tPause = wrap(performance.now() / 1000 - t0); audio.pause(); } else { t0 = performance.now() / 1000 - tPause; } e.preventDefault(); }
+    if (e.code === 'ArrowRight' || e.code === 'ArrowLeft') { playing = false; audio.pause(); tPause = wrap(Math.round(tPause / BEAT + (e.code === 'ArrowRight' ? 1 : -1)) * BEAT + 0.3); }
+  });
+  document.addEventListener('click', () => { audio.currentTime = wrap(performance.now() / 1000 - t0); audio.play().catch(() => {}); });
+  document.fonts.ready.then(() => requestAnimationFrame(frame));
+}
+</script>
+</body>
+</html>
