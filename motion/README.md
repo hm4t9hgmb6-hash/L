@@ -27,6 +27,11 @@ sans transition CSS, sans minuteur et sans état conservé d'une image à l'autr
   position où elle était.
 - **Caméra** : elle cadre chaque état. Le zoom est calculé sur un ressort en échelle
   logarithmique.
+- **Sac qui court** (la mascotte, `assets/sac-qui-court.gif`) : il apparaît sur le ticket
+  de retrait, puis avance dans l'Île dynamique vers la boutique. Ses 10 images sont
+  rangées dans une planche (`tools/sprite.py`), et `seek(t)` choisit l'image à afficher :
+  le cycle est recalé à 0,5 s, un pas par croche, avec le pied au sol sur la grille.
+  Il est toujours posé sur le crème de son GIF (#FFF1E0), sans détourage.
 
 ## Aperçu
 
@@ -40,6 +45,8 @@ Ouvrir `index.html` dans un navigateur :
 
 ```sh
 cd tools
+# 0. planches d'images du sac qui court (pleine taille et petite)
+python3 -I sprite.py ../assets/sac-qui-court.gif ../assets/sac-course.png ../assets/sac-course-s.png
 # 1. musique : boucle de 14 s coupée sur un premier temps (mesure 22 du morceau)
 python3 -I cut_loop.py winter-breeze.mp3 43.9952 14.0 ../export/musique-boucle.wav 40
 # 2. sons d'interface calés sur leur crête, mixage et mastering (−14 LUFS, −1 dBTP)
@@ -66,8 +73,8 @@ morceau. Chaque temps (0,5 s) porte un événement :
 | 2 | lâcher, retour élastique | interrupteur « Prévenir le quartier » | il passe à l'orange | le bouton devient l'indicateur des onglets |
 | 3 | clic « 30 min » | « Publier l'offre » | clic, le bouton devient le repère « −60 % » | chute sur la carte, rayon de 500 m |
 | 4 | les repères voisins apparaissent | clic sur le repère, la fiche s'ouvre | détail de l'offre et pastille | « + », quantité 2, total 8,00 € |
-| 5 | « Réserver », la fiche se replie | chargement | « C'est réservé » | code de retrait 7K4P |
-| 6 | consigne au comptoir | île compacte 29:58 | île ouverte | 29:56, l'itinéraire avance |
+| 5 | « Réserver », la fiche se replie | chargement | « C'est réservé » | ticket : le sac court, code 7K4P |
+| 6 | consigne au comptoir | île compacte 29:58 | île ouverte, le sac court vers la boutique | 29:56 |
 | 7 | notification commerçant | graphique du jour | survol « 16 h · +8,00 € » | retour au bouton « Nouvelle offre » |
 
 ## Crédits
@@ -80,3 +87,4 @@ morceau. Chaque temps (0,5 s) porte un événement :
 - **Icônes** : [Lucide](https://lucide.dev) (licence ISC), épaisseur de trait identique
   pour toutes.
 - **Sons d'interface** : synthétisés dans `tools/sfx.py`, sans échantillon externe.
+- **Sac qui court** : animation de la marque dealmarket, fournie par son propriétaire.

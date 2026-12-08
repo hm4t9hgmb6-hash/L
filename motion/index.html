@@ -9,6 +9,7 @@
 :root {
   --ink: #161412; --canvas: #EDE9E3; --white: #FFFFFF; --muted: #857C73; --soft: #F3F0EB;
   --line: #ECE7E0; --orange: #F26B1F; --ink-2: #2B2724; --ink-muted: #A39A90;
+  --cream: #FFF1E0;   /* fond du sac qui court (GIF de la marque) */
 }
 html, body { margin: 0; padding: 0; background: #d9d4cd; }
 body.render { background: var(--canvas); }
@@ -17,6 +18,7 @@ body.render { background: var(--canvas); }
 #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 #world div, #world svg, #world span { position: absolute; }
 #world span.i { position: static; }
+#world img.spr { position: absolute; left: 0; top: 0; display: block; max-width: none; }
 .t { white-space: nowrap; letter-spacing: -0.015em; line-height: 1; }
 .tab { font-variant-numeric: tabular-nums; }
 .mut { color: var(--muted); }
@@ -274,8 +276,27 @@ gCheck.innerHTML = '<svg width="44" height="44" viewBox="0 0 24 24" style="left:
 const ck = gCheck.querySelector('#ck'), ckSvg = gCheck.firstChild;
 const gDone = el(inside, 'div', 't', 'left:-96px;top:230px;color:#fff;font-size:29px;font-weight:600', 'C’est réservé');
 
+/* ---- sac qui court : la mascotte de la marque (GIF d'origine, 10 images à 70 ms) ----
+   Le cycle est recalé sur la musique : 10 images en 0,5 s, soit un pas par croche, et les
+   images 2 et 7 (pied au sol) tombent pile sur la grille des croches. Le sac est toujours
+   posé sur un aplat crème, la couleur de fond du GIF : aucun détourage nécessaire. */
+const SAC = { n: 10, fw: 374, fh: 552, draw: 504, dt: 0.05, phase: 0.1 };
+const sacImgs = [];
+const sacFrame = t => Math.floor((t + SAC.phase) / SAC.dt + 1e-6) % SAC.n;
+function sacSprite(parent, src, drawH, cx, cy) {   // dessin de hauteur drawH, centré en (cx, cy)
+  const k = drawH / SAC.draw, w = SAC.fw * k, h = SAC.fh * k;
+  const box = el(parent, 'div', '', 'left:' + (cx - w / 2).toFixed(2) + 'px;top:' + (cy - h / 2).toFixed(2) + 'px;width:' + w.toFixed(2) + 'px;height:' + h.toFixed(2) + 'px;overflow:hidden');
+  const img = el(box, 'img', 'spr', 'width:' + (w * SAC.n).toFixed(2) + 'px;height:' + h.toFixed(2) + 'px');
+  img.alt = ''; img.src = src; sacImgs.push(img);
+  return { box, img, w };
+}
+
 /* ---- 9. code de retrait ---- */
-const gCode = el(inside, 'div', '', 'left:0;top:110px');
+const gCode = el(inside, 'div', '', 'left:0;top:190px');
+// en-tête du ticket (monde : x −236…236, y −141…44), le sac y court sur place
+const HEAD = { x0: -236, y0: -141, x1: 236, y1: 44 };
+const codeHead = el(gCode, 'div', '', 'left:-236px;top:-331px;width:472px;height:185px;border-radius:28px;background:var(--cream);overflow:hidden');
+const sacBig = sacSprite(codeHead, 'assets/sac-course.png', 150, 236, 92.5);
 const codeLab = el(gCode, 'div', 't mut', 'left:-150px;width:300px;text-align:center;top:-120px;font-size:23px;font-weight:600', 'Ton code de retrait');
 const codeLetters = ['7', 'K', '4', 'P'].map((ch, i) => el(gCode, 'div', 't', 'left:' + (-150 + 75 * i) + 'px;width:75px;text-align:center;top:-56px;font-size:116px;font-weight:700;letter-spacing:0', ch));
 const codeCap = el(gCode, 'div', 't mut', 'left:-220px;width:440px;text-align:center;top:92px;font-size:22px;font-weight:500', 'À montrer au comptoir · avant 17' + NBSP + 'h' + NBSP + '28');
@@ -296,7 +317,8 @@ const isT57 = el(isRoll, 'span', '', 'position:relative;display:inline-block', '
 const isT56 = el(isRoll, 'span', '', 'left:0;top:0', '6');
 const routeTrack = el(gIsE, 'div', '', 'left:-252px;top:34px;width:470px;height:6px;border-radius:3px;background:#3A3531');
 const routeFill = el(gIsE, 'div', '', 'left:-252px;top:34px;height:6px;border-radius:3px;background:var(--orange)');
-const routeDot = el(gIsE, 'div', '', 'top:28px;width:18px;height:18px;border-radius:9px;background:#fff;margin-left:-9px');
+const routeSac = el(gIsE, 'div', '', 'top:10px;width:54px;height:54px;border-radius:27px;background:var(--cream);overflow:hidden;margin-left:-27px');
+const sacSmall = sacSprite(routeSac, 'assets/sac-course-s.png', 40, 27, 27);
 el(gIsE, 'div', '', 'left:228px;top:24px', icon('store', 26, '#fff'));
 
 /* ---- 11. notification commerçant ---- */
@@ -365,7 +387,7 @@ const poses = [
   [8.40, SP.snap, { w: 88, h: 88, r: 44 }],                                             // chargement
   [9.00, SP.snap, { col: OR, cs: SP.colF }],                                                // succès
   [9.06, SP.morph, { w: 330 }],                                                         // « C'est réservé »
-  [9.46, SP.morph, { cy: 110, w: 500, h: 330, r: 42, col: WHITE, cs: SP.colF, sh: 1 }],   // code
+  [9.46, SP.morph, { cy: 100, w: 500, h: 510, r: 42, col: WHITE, cs: SP.colF, sh: 1 }],   // code
   [10.46, SP.morph, { cy: -60, w: 250, h: 64, r: 32, col: INK, cs: SP.colF, sh: 0.6 }],   // île compacte
   [10.98, SP.morph, { cy: -30, w: 560, h: 176, r: 52 }],                                // île ouverte
   [11.96, SP.morph, { w: 580, h: 132, r: 34, col: WHITE, cs: SP.colF, sh: 1 }],           // notification
@@ -391,7 +413,7 @@ const cams = [   // [instant, ressort, centre x, centre y, cadre monde l × h]
   [2.32, SP.cam, -58, 0, 640, 400], [3.38, SP.cam, 0, -26, 620, 400],
   [4.38, SP.cam, 0, 0, 540, 340], [5.00, SP.camSlow, 0, 12, 720, 720], [6.44, SP.cam, 0, 14, 880, 880, 720],   // en vertical, la fiche peut remplir la largeur
   [7.98, SP.cam, 0, 245, 640, 340], [8.38, SP.cam, 0, 245, 380, 380], [9.02, SP.cam, 0, 245, 520, 340],
-  [9.42, SP.cam, 0, 110, 640, 480], [10.42, SP.cam, 0, -60, 430, 300],
+  [9.40, SP.cam, 0, 100, 700, 720, 640], [10.42, SP.cam, 0, -60, 430, 300],
   [10.94, SP.cam, 0, -30, 700, 420], [11.92, SP.cam, 0, -30, 730, 420], [12.46, SP.cam, 0, 150, 790, 700],
   [13.42, SP.cam, 0, 0, 520, 340],
 ];
@@ -427,7 +449,7 @@ const moves = [  // [début du mouvement, x, y, ressort]
   ...dragMoves,
   [2.44, 150, 14, SP.cur], [3.52, -152, 12, SP.cur], [4.56, 26, 16, SP.cur], [5.12, 170, 190, SP.curSlow],
   [6.12, 8, 8, SP.cur], [7.06, 210, 96, SP.cur], [7.60, 40, 254, SP.cur], [8.24, 150, 340, SP.curSlow],
-  [9.60, 230, 330, SP.slow], [10.40, 250, 120, SP.slow], [11.94, 70, -22, SP.cur],
+  [9.60, 236, 390, SP.slow], [10.40, 250, 120, SP.slow], [11.94, 70, -22, SP.cur],
   [12.62, 0, 0, SP.cur], [13.40, 22, 16, SP.cur],
 ];
 // cible de survol de la barre 16 h, connue une fois le graphique posé
@@ -478,7 +500,7 @@ const V = {
   btn: vis(13.58, 0.06), tg: vis(2.52, 3.36), tabs: vis(3.52, 4.36), pub: vis(4.54, 5.02),
   map: vis(5.10, 6.60, SP.soft, SP.snap), pin: vis(5.18, 6.50), card: vis(6.66, 8.0), cta: vis(6.92, 8.38, SP.fast),
   ctaBg: track([[6.92, 1, SP.fast], [8.62, 0, null]]), ctaRise: track([[6.92, 1, SP.in], [9.0, 0, null]]),    // disparaît quand la forme est devenue noire dessous
-  load: vis(8.46, 8.98), check: vis(9.0, 9.42), done: vis(9.14, 9.42), code: vis(9.56, 10.40), cap: vis(10.0, 10.40),
+  load: vis(8.46, 8.98), check: vis(9.0, 9.42), done: vis(9.14, 9.42), head: vis(9.50, 10.40, SP.fast), sac: vis(9.60, 10.40), code: vis(9.56, 10.40), cap: vis(10.0, 10.40),
   isC: vis(10.60, 10.96), isE: vis(11.10, 11.92), toast: vis(12.08, 12.48), chart: vis(12.62, 13.40), tip: vis(13.02, 13.40),
   sideM: track([[0, 1], [5.40, 0, SP.out], [11.92, 1, SP.in]]), sideC: track([[0, 0], [5.48, 1, SP.in], [11.88, 0, SP.out]]),
 };
@@ -490,7 +512,7 @@ const qty = track([[7.52, 1, SP.roll], [9.2, 0, null]]), cta8 = track([[7.56, 1,
 const slText = track([[0.28, 1, SP.in], [2.30, 0, SP.out]]);
 const codeIn = [9.56, 9.68, 9.80, 9.92].map(t0 => vis(t0, 10.40, SP.pop));
 const isTick = track([[11.5, 1, SP.roll], [12.6, 0, null]]);
-const routeK = track([[11.10, 0.06, SP.soft], [11.5, 0.2, SP.drop]]);
+const routeK = t => 0.05 + 0.17 * clamp((t - 11.06) / 0.9, 0, 1);   // le sac court à vitesse constante vers la boutique
 const barIn = BARS.map((h, i) => track([[12.60 + i * 0.026, 1, SP.bar], [13.40, 0, SP.out]]));
 const dealIn = DEAL.map((h, i) => h ? track([[i === 8 ? 12.96 : 12.84 + (i - 6) * 0.05, 1, SP.pop], [13.40, 0, SP.out]]) : null);
 
@@ -612,6 +634,17 @@ function seek(T) {
   ckSvg.style.transform = 'translateX(' + px(-124 * clamp(step(t - 9.06, SP.morph), 0, 1.05)) + ')';
   show(gDone, V.done(t));
   // ---- 9. code ----
+  // l'en-tête fait partie du ticket : il se découvre avec la forme (rognage exact, coins compris),
+  // en simple fondu ; le sac, lui, entre comme un contenu (flou court), un peu après
+  if (show(codeHead, V.head(t), 0) > 0) {
+    const lx0 = cx - w / 2, ly0 = cy - h / 2;   // la forme dans le repère du calque (avant l'appui)
+    const ins = [ly0 - HEAD.y0, HEAD.x1 - (lx0 + w), HEAD.y1 - (ly0 + h), lx0 - HEAD.x0];
+    codeHead.style.clipPath = 'inset(' + ins.map(px).join(' ') + ' round ' + px(R / ps) + ')';
+  }
+  show(sacBig.box, V.sac(t), 8);
+  const sf = sacFrame(t);
+  sacBig.img.style.transform = 'translateX(' + px(-sf * sacBig.w) + ')';
+  sacSmall.img.style.transform = 'translateX(' + px(-sf * sacSmall.w) + ')';
   show(codeLab, V.code(t)); show(codeCap, V.cap(t));
   codeLetters.forEach((e, i) => { const k = codeIn[i](t); show(e, k, 8); e.style.transform = 'translateY(' + px(-26 * (1 - clamp(k, 0, 1))) + ')'; });
   // ---- 10. île ----
@@ -621,7 +654,7 @@ function seek(T) {
   isT57.style.transform = 'translateY(' + px(-40 * tk) + ')'; isT57.style.opacity = clamp(1 - tk * 1.6, 0, 1).toFixed(3);
   isT56.style.transform = 'translateY(' + px(40 * (1 - tk)) + ')'; isT56.style.opacity = clamp(tk * 1.6 - 0.3, 0, 1).toFixed(3);
   const rkk = routeK(t);
-  routeFill.style.width = px(470 * rkk); routeDot.style.left = px(-252 + 470 * rkk);
+  routeFill.style.width = px(470 * rkk); routeSac.style.left = px(-252 + 470 * rkk);
   // ---- 11. notification ----
   show(gToast, V.toast(t));
   // ---- 12. graphique ----
@@ -691,7 +724,7 @@ function soundEvents() {
 }
 
 window.seek = seek; window.soundEvents = soundEvents; window.PERIOD = P;
-window.fontsReady = document.fonts.ready.then(() => true);
+window.fontsReady = Promise.all([document.fonts.ready, ...sacImgs.map(i => i.decode())]).then(() => true);
 
 /* ---------- lecture dans le navigateur (aperçu) ---------- */
 if (Q.has('render')) { document.body.classList.add('render'); seek(+Q.get('t') || 0); }
