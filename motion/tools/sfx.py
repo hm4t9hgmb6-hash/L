@@ -5,7 +5,7 @@
 - Chaque son est synthétisé (aucun échantillon externe) et placé de sorte que SA CRÊTE MESURÉE
   tombe sur l'instant de l'événement (événements lus depuis soundEvents() de la page).
 - Les sons mélodiques sont accordés sur la tonalité mesurée du morceau (fa♯, si, do♯, sol♯).
-- Tout est circulaire sur la période de 14 s : les queues de son qui dépassent la fin
+- Tout est circulaire sur la période de la boucle (la durée de la musique bouclée, 16 s) : les queues de son qui dépassent la fin
   reviennent au début, la petite réverbération est une convolution circulaire, le limiteur
   traite trois périodes à la suite et garde celle du milieu. La boucle est donc sans couture.
 - Mastering : volume intégré visé −14 LUFS, crête vraie ≤ −1 dBTP (mesurés avec ffmpeg ebur128).
@@ -14,8 +14,6 @@ import json, subprocess, sys, re
 import numpy as np
 
 SR = 48000
-PERIOD = 14.0
-N = int(round(PERIOD * SR))
 RNG_SEED = 7
 
 # ----------------------------------------------------------------------------- notes
@@ -164,6 +162,22 @@ def s_open():
     body = np.concatenate([np.zeros(int(0.09 * SR)), osc(glide(150, 110, d - 0.09, 0.05), d - 0.09) * env(d - 0.09, 0.008, 0.05)])
     return mix(norm(whoosh, 0.75), norm(body, 0.55))
 
+def s_hover():
+    """Survol : un effleurement aigu et très court, bien plus doux qu'un clic."""
+    d = 0.07
+    ping = osc(note('C#', 7), d) * env(d, 0.003, 0.014) + 0.35 * osc(note('F#', 7), d) * env(d, 0.002, 0.007)
+    air = band(noise(d), lo=5000) * env(d, 0.002, 0.006)
+    return mix(norm(ping, 0.8), norm(air, 0.25))
+
+def s_bubble():
+    """Le repère s'ouvre en bulle : un « bloup » rond qui monte (si → fa♯), avec un léger souffle."""
+    d = 0.24
+    t = tt(d)
+    pop = osc(glide(note('B', 4), note('F#', 5), d, 0.035), d) * env(d, 0.003, 0.07)
+    shine = 0.3 * osc(glide(note('B', 5), note('F#', 6), d, 0.035), d) * env(d, 0.002, 0.04)
+    air = band(noise(d), lo=900, hi=4200) * np.exp(-((t - 0.025) / 0.02) ** 2)
+    return mix(norm(pop + shine, 0.9), norm(air, 0.22))
+
 def s_badge():
     d = 0.16
     pop = osc(glide(note('C#', 6), note('F#', 6), d, 0.015), d) * env(d, 0.001, 0.045)
@@ -238,6 +252,7 @@ SOUNDS = {
     'detent': (s_detent, 0.20), 'detent-max': (s_detent_max, 0.50), 'stretch': (s_stretch, 0.10),
     'rubber': (s_rubber, 0.26), 'toggle': (s_toggle, 0.36), 'tab': (s_tab, 0.24), 'drop': (s_drop, 0.55),
     'ring': (s_ring, 0.13), 'pin': (s_pin, 0.22), 'open': (s_open, 0.22), 'badge': (s_badge, 0.20),
+    'hover': (s_hover, 0.08), 'bubble': (s_bubble, 0.24),
     'roll': (s_roll, 0.26), 'spin': (s_spin, 0.10), 'success': (s_success, 0.40), 'letter': (s_letter, 0.24),
     'island': (s_island, 0.30), 'expand': (s_expand, 0.22), 'step': (s_step, 0.24), 'notify': (s_notify, 0.42),
     'bar': (s_bar, 0.07), 'deal': (s_deal, 0.24), 'tip': (s_tip, 0.14), 'close': (s_close, 0.30),
@@ -300,8 +315,8 @@ def main():
     sfx_only = sys.argv[sys.argv.index('--sfx-only') + 1] if '--sfx-only' in sys.argv else None
     events = json.load(open(events_path))
     music = load(music_path)
-    assert abs(len(music) - N) <= 2, (len(music), N)
-    music = music[:N] if len(music) >= N else np.pad(music, ((0, N - len(music)), (0, 0)))
+    N = len(music)                                     # la musique bouclée fixe la période
+    print(f'période : {N / SR:.6f} s ({N} échantillons)')
 
     bus = np.zeros((N, 2))
     report = []

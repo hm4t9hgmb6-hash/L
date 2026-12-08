@@ -47,8 +47,11 @@ async function shoot(page, t, file) {
   } else if (mode === 'frames') {
     fs.mkdirSync(out, { recursive: true });
     const fps = +(args.fps || 60), sub = +(args.sub || 4), shutter = +(args.shutter || 0.75), workers = +(args.workers || 4);
-    const period = 14;
+    const probe = await openPage(browser);                 // la période vient de la page (window.PERIOD)
+    const period = await probe.evaluate(() => window.PERIOD);
+    await probe.close();
     const nFrames = Math.round(period * fps);
+    console.log(`période ${period} s : ${nFrames} images, ${nFrames * sub} sous-images`);
     const N = nFrames * sub;
     const timeOf = i => {
       const m = Math.floor(i / sub), k = i % sub;

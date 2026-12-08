@@ -41,13 +41,13 @@ body.render #ui { display: none; }
 <script>
 'use strict';
 /* =========================================================================
-   dealmarket — boucle de 14 s, 7 mesures à 120 BPM.
+   dealmarket — boucle de 16 s, 8 mesures à 120 BPM.
    Tout est calculé depuis t dans seek(t) : aucune transition CSS, aucun
    minuteur, aucun état conservé d'une image à l'autre.
    ========================================================================= */
 const Q = new URLSearchParams(location.search);
 const VW = +(Q.get('w') || 1440), VH = +(Q.get('h') || 1440);
-const P = 14;              // période : 7 mesures × 4 temps × 0,5 s
+const P = 16;              // période : 8 mesures × 4 temps × 0,5 s
 const BEAT = 0.5;
 const TAU = Math.PI * 2;
 const NNBSP = ' ';    // espace fine insécable avant % et €
@@ -221,7 +221,7 @@ const gMap = el(mapL, 'div', '', 'left:0;top:0', mapSVG());
 el(gMap, 'div', 't', 'left:' + (VW < VH ? -298 : -334) + 'px;top:' + (VW < VH ? -48 : -46) + 'px;font-size:18px;font-weight:600;color:#A69D93;letter-spacing:.06em;transform:rotate(4.1deg);transform-origin:0 50%', 'RUE DU MARCHÉ');
 el(gMap, 'div', 't', 'left:150px;top:300px;font-size:18px;font-weight:600;color:#A69D93;letter-spacing:.06em', 'LE QUAI');
 const ring = el(gMap, 'div', '', 'border-radius:50%;border:3px solid var(--orange);background:rgba(242,107,31,.06)');
-const OTHER_PINS = [[-236, -150, '30', 'pizza'], [214, 128, '45', 'salad'], [196, -212, '25', 'coffee'], [-200, 196, '20', 'carrot']];
+const OTHER_PINS = [[-250, -262, '30', 'pizza'], [214, 128, '45', 'salad'], [206, -282, '25', 'coffee'], [-200, 196, '20', 'carrot']];   // autour de la bulle, jamais dessous
 const others = OTHER_PINS.map(([x, y, v, ic]) => {
   const p = el(gMap, 'div', '', 'left:' + x + 'px;top:' + y + 'px;width:0;height:0');
   el(p, 'div', 't', 'left:-62px;top:-24px;height:48px;padding:0 17px 0 7px;border-radius:24px;background:var(--ink);color:#fff;display:flex;align-items:center;gap:10px;font-size:22px;font-weight:650;box-shadow:0 6px 14px -6px rgba(22,16,10,.45)',
@@ -229,30 +229,41 @@ const others = OTHER_PINS.map(([x, y, v, ic]) => {
   return p;
 });
 const pinShadow = el(gMap, 'div', '', 'border-radius:50%;background:rgba(40,28,18,.22);filter:blur(5px)');
+// point de l'offre choisie : il prend la place du repère quand celui-ci s'ouvre en bulle
+const marker = el(gMap, 'div', '', 'left:-14px;top:24px;width:28px;height:28px;border-radius:14px;background:#fff;box-shadow:0 2px 6px rgba(40,28,18,.32)');
+el(marker, 'div', '', 'left:6px;top:6px;width:16px;height:16px;border-radius:8px;background:var(--orange)');
 const gPin = el(inside, 'div', '', 'left:0;top:0');
 el(gPin, 'div', '', 'left:-74px;top:-23px;width:46px;height:46px;border-radius:23px;background:#fff;display:flex;align-items:center;justify-content:center', icon('croissant', 26, C.ink));
 el(gPin, 'div', 't', 'left:-16px;top:-15px;color:#fff;font-size:30px;font-weight:700', MINUS + '60' + NNBSP + '%');
-const pinTail = el(gPin, 'div', '', 'left:-11px;top:30px;width:0;height:0;border-left:11px solid transparent;border-right:11px solid transparent;border-top:12px solid var(--orange)');
+// pointe sous la forme, de sa couleur : celle du repère, puis celle de la bulle d'aperçu
+const tail = el(inside, 'div', '', 'left:0;top:0;width:0;height:0;border-left:12px solid transparent;border-right:12px solid transparent;border-top:13px solid #fff');
 
-/* ---- 7. fiche offre (client) ---- */
+/* ---- 7. bulle d'aperçu, puis fiche offre (client) ----
+   La bulle est le haut de la fiche : son en-tête (vignette, nom, distance, pastille) reste
+   accroché au bord haut de la forme quand elle s'agrandit ; le titre et le prix, petits dans
+   la bulle, glissent à leur place dans la fiche : le titre sur le même ressort que la forme,
+   le prix un instant après, une fois le titre passé au-dessus de lui. */
 const gCard = el(inside, 'div', '', 'left:-280px;top:-325px;width:560px;height:650px');
 const cardParts = [];
 function cpart(style, html, tin) { const e = el(gCard, 'div', '', style, html); cardParts.push([e, tin]); return e; }
-cpart('left:36px;top:36px;width:78px;height:78px;border-radius:22px;background:var(--soft);display:flex;align-items:center;justify-content:center', icon('croissant', 40, C.ink), 6.68);
-cpart('left:134px;top:42px', '<div class="t" style="position:static;font-size:27px;font-weight:600">Boulangerie Marchand</div>' +
-  '<div class="t mut" style="position:static;display:flex;align-items:center;gap:8px;font-size:21px;font-weight:500;margin-top:12px">' +
-  icon('pin', 20, C.muted) + '<span class="i">350' + NBSP + 'm</span><span class="i" style="margin:0 4px">·</span>' + icon('clock', 20, C.muted) + '<span class="i">encore 29' + NBSP + 'min</span></div>', 6.70);
+const BUB = { h: 192, titleY: 140, titleS: 0.6, priceS: 0.55, right: 524 };   // bulle : hauteur ; titre et prix (repère de la forme)
+BUB.priceY = BUB.titleY + 0.85 * 40 * BUB.titleS - 0.85 * 68 * BUB.priceS;  // lignes de base alignées (Geist : 0,85 em)
+const cardHead = [
+  cpart('left:36px;top:36px;width:78px;height:78px;border-radius:22px;background:var(--soft);display:flex;align-items:center;justify-content:center', icon('croissant', 40, C.ink), 7.10),
+  cpart('left:134px;top:42px', '<div class="t" style="position:static;font-size:27px;font-weight:600">Boulangerie Marchand</div>' +
+    '<div class="t mut" style="position:static;display:flex;align-items:center;gap:8px;font-size:21px;font-weight:500;margin-top:12px">' +
+    icon('pin', 20, C.muted) + '<span class="i">350' + NBSP + 'm</span><span class="i" style="margin:0 4px">·</span>' + icon('clock', 20, C.muted) + '<span class="i">encore 29' + NBSP + 'min</span></div>', 7.14)];
 const badge = el(gCard, 'div', 't', 'right:36px;top:40px;height:46px;padding:0 16px;border-radius:23px;background:var(--orange);color:#fff;font-size:23px;font-weight:700;display:flex;align-items:center', MINUS + '60' + NNBSP + '%');
-cpart('left:36px;top:150px', '<div class="t" style="position:static;font-size:40px;font-weight:650;letter-spacing:-0.025em">Viennoiseries du jour</div>' +
-  '<div class="t mut" style="position:static;font-size:22px;font-weight:500;margin-top:14px">Croissants, pains au chocolat, chaussons</div>', 6.76);
-cpart('left:36px;top:262px;display:flex;align-items:baseline;gap:16px', '<span class="i t" style="font-size:68px;font-weight:700;letter-spacing:-0.035em">4,00' + NNBSP + '€</span>' +
-  '<span class="i t mut" style="font-size:28px;font-weight:500;text-decoration:line-through;text-decoration-thickness:2px">10,00' + NNBSP + '€</span>', 6.82);
-const places = cpart('right:36px;top:290px;width:200px;height:30px;clip-path:inset(-5px -6px -7px -6px)', '', 6.86);
+const offerT = cpart('left:36px;top:150px;transform-origin:0 0', '<div class="t" style="position:static;font-size:40px;font-weight:650;letter-spacing:-0.025em">Viennoiseries du jour</div>', 7.20);
+cpart('left:36px;top:204px', '<div class="t mut" style="position:static;font-size:22px;font-weight:500">Croissants, pains au chocolat, chaussons</div>', 8.78);
+const offerP = cpart('left:36px;top:262px;display:flex;align-items:baseline;gap:16px;transform-origin:0 0', '<span class="i t" style="font-size:68px;font-weight:700;letter-spacing:-0.035em">4,00' + NNBSP + '€</span>' +
+  '<span class="i t mut" style="font-size:28px;font-weight:500;text-decoration:line-through;text-decoration-thickness:2px">10,00' + NNBSP + '€</span>', 7.24);
+const places = cpart('right:36px;top:290px;width:200px;height:30px;clip-path:inset(-5px -6px -7px -6px)', '', 8.86);
 const placesA = el(places, 'div', 't', 'right:0;top:0;font-size:23px;font-weight:600', '3 places');
 const placesB = el(places, 'div', 't', 'right:0;top:0;font-size:23px;font-weight:600', '1 place');
-cpart('left:36px;right:36px;top:362px;height:2px;background:var(--line)', '', 6.88);
-cpart('left:36px;top:418px', '<div class="t" style="position:static;font-size:26px;font-weight:600">Quantité</div>', 6.90);
-const stepper = cpart('right:36px;top:400px;width:180px;height:68px;border-radius:34px;background:var(--soft)', '', 6.92);
+cpart('left:36px;right:36px;top:362px;height:2px;background:var(--line)', '', 8.88);
+cpart('left:36px;top:418px', '<div class="t" style="position:static;font-size:26px;font-weight:600">Quantité</div>', 8.90);
+const stepper = cpart('right:36px;top:400px;width:180px;height:68px;border-radius:34px;background:var(--soft)', '', 8.92);
 el(stepper, 'div', '', 'left:22px;top:23px', icon('minus', 22, C.muted));
 const plusBtn = el(stepper, 'div', '', 'left:126px;top:12px;width:44px;height:44px;border-radius:22px;background:#fff;box-shadow:0 1px 3px rgba(40,28,18,.14)');
 el(plusBtn, 'div', '', 'left:11px;top:11px', icon('plus', 22, C.ink));
@@ -386,18 +397,21 @@ const poses = [
   [5.00, null, { col: OR, cs: SP.colF }],                                              // le clic allume le bouton
   [5.04, SP.morph, { w: 164, h: 64, r: 32, cy: -54, sh: 0.6 }],                         // repère soulevé
   [5.28, SP.drop, { cy: 0 }],                                                           // il tombe
-  [6.50, SP.morph, { w: 560, h: 650, r: 40, col: WHITE, cs: SP.colF, sh: 1 }],               // fiche
-  [8.02, SP.fold, { cy: 245, w: 496, h: 88, r: 44, sh: 0.7 }],                          // la fiche (blanche) se replie sur son bouton
-  [8.22, SP.col, { col: INK }],                                                         // le liseré restant fond dans le bouton
-  [8.40, SP.snap, { w: 88, h: 88, r: 44 }],                                             // chargement
-  [9.00, SP.snap, { col: OR, cs: SP.colF }],                                                // succès
-  [9.06, SP.morph, { w: 330 }],                                                         // « C'est réservé »
-  [9.46, SP.morph, { cy: 100, w: 500, h: 510, r: 42, col: WHITE, cs: SP.colF, sh: 1 }],   // code
-  [10.46, SP.morph, { cy: -60, w: 250, h: 64, r: 32, col: INK, cs: SP.colF, sh: 0.6 }],   // île compacte
-  [10.98, SP.morph, { cy: -30, w: 600, h: 176, r: 52 }],                                // île ouverte
-  [11.96, SP.morph, { w: 580, h: 132, r: 34, col: WHITE, cs: SP.colF, sh: 1 }],           // notification
-  [12.50, SP.morph, { cy: 150, w: 660, h: 520, r: 40 }],                                // graphique
-  [13.46, SP.morph, { cx: 0, cy: 0, w: 320, h: 84, r: 42, col: INK, cs: SP.colF, sh: 0.7 }], // retour au bouton
+  [6.50, SP.snap, { cy: -5, sh: 0.95 }],                                               // survol : le repère se soulève
+  [7.00, SP.morph, { cy: 8 - BUB.h / 2, w: 560, h: BUB.h, r: 36, col: WHITE, cs: SP.colF, sh: 1 }],   // clic : il s'ouvre en bulle d'aperçu
+  [8.00, SP.snap, { sh: 1.35 }],                                                        // survol de la bulle
+  [8.50, SP.morph, { cy: 0, h: 650, r: 40, sh: 1 }],                                    // clic : la bulle devient la fiche
+  [10.02, SP.fold, { cy: 245, w: 496, h: 88, r: 44, sh: 0.7 }],                         // la fiche (blanche) se replie sur son bouton
+  [10.22, SP.col, { col: INK }],                                                        // le liseré restant fond dans le bouton
+  [10.40, SP.snap, { w: 88, h: 88, r: 44 }],                                            // chargement
+  [11.00, SP.snap, { col: OR, cs: SP.colF }],                                               // succès
+  [11.06, SP.morph, { w: 330 }],                                                        // « C'est réservé »
+  [11.46, SP.morph, { cy: 100, w: 500, h: 510, r: 42, col: WHITE, cs: SP.colF, sh: 1 }],  // code
+  [12.46, SP.morph, { cy: -60, w: 250, h: 64, r: 32, col: INK, cs: SP.colF, sh: 0.6 }],   // île compacte
+  [12.98, SP.morph, { cy: -30, w: 600, h: 176, r: 52 }],                                // île ouverte
+  [13.96, SP.morph, { w: 580, h: 132, r: 34, col: WHITE, cs: SP.colF, sh: 1 }],           // notification
+  [14.50, SP.morph, { cy: 150, w: 660, h: 520, r: 40 }],                                // graphique
+  [15.46, SP.morph, { cx: 0, cy: 0, w: 320, h: 84, r: 42, col: INK, cs: SP.colF, sh: 0.7 }], // retour au bouton
 ];
 function poseTracks(poses, props) {
   const out = {};
@@ -416,11 +430,14 @@ const SHL = [0, 1, 2].map(j => track(colKeys.map(([t, lab, s]) => [t, lab[j], s]
 const cams = [   // [instant, ressort, centre x, centre y, cadre monde l × h]
   [0.06, SP.cam, 10, 0, 800, 420], [1.20, SP.soft, 46, 0, 820, 420],
   [2.32, SP.cam, -58, 0, 640, 400], [3.38, SP.cam, 0, -26, 620, 400],
-  [4.38, SP.cam, 0, 0, 540, 340], [5.00, SP.camSlow, 0, 12, 720, 720], [6.44, SP.cam, 0, 14, 880, 880, 720],   // en vertical, la fiche peut remplir la largeur
-  [7.98, SP.cam, 0, 245, 640, 340], [8.38, SP.cam, 0, 245, 380, 380], [9.02, SP.cam, 0, 245, 520, 340],
-  [9.40, SP.cam, 0, 100, 700, 720, 640], [10.42, SP.cam, 0, -60, 430, 300],
-  [10.94, SP.cam, 0, -30, 720, 420, 760], [11.92, SP.cam, 0, -30, 750, 420, 790], [12.46, SP.cam, 0, 150, 790, 700],
-  [13.42, SP.cam, 0, 0, 520, 340],
+  [4.38, SP.cam, 0, 0, 540, 340], [5.00, SP.camSlow, 0, 12, 720, 720],
+  [5.98, SP.camSlow, 0, 0, 860, 860, 800],                 // côté client : on recule, tout le quartier
+  [6.96, SP.cam, 0, -66, 720, 560, 700],                   // la bulle et son point sur la carte
+  [8.44, SP.cam, 0, 14, 880, 880, 720],                    // en vertical, la fiche peut remplir la largeur
+  [9.98, SP.cam, 0, 245, 640, 340], [10.38, SP.cam, 0, 245, 380, 380], [11.02, SP.cam, 0, 245, 520, 340],
+  [11.40, SP.cam, 0, 100, 700, 720, 640], [12.42, SP.cam, 0, -60, 430, 300],
+  [12.94, SP.cam, 0, -30, 720, 420, 760], [13.92, SP.cam, 0, -30, 750, 420, 790], [14.46, SP.cam, 0, 150, 790, 700],
+  [15.42, SP.cam, 0, 0, 520, 340],
 ];
 const FIT = VW < VH ? 0.9 : 1;   // en vertical, le cadre se resserre un peu en largeur
 const zoomOf = (bw, bh) => Math.min(VW / (bw * FIT), VH / bh);
@@ -453,24 +470,29 @@ const moves = [  // [début du mouvement, x, y, ressort]
   [-0.5, 22, 16], [0.12, GRAB.x, GRAB.y, SP.cur],
   ...dragMoves,
   [2.44, 150, 14, SP.cur], [3.52, -152, 12, SP.cur], [4.56, 26, 16, SP.cur], [5.12, 170, 190, SP.curSlow],
-  [6.12, 8, 8, SP.cur], [7.06, 210, 96, SP.cur], [7.60, 40, 254, SP.cur], [8.24, 150, 340, SP.curSlow],
-  [9.60, 236, 390, SP.slow], [10.40, 250, 120, SP.slow], [11.94, 70, -22, SP.cur],
-  [12.62, 0, 0, SP.cur], [13.40, 22, 16, SP.cur],
+  [6.16, 58, 18, SP.cur],                        // vers le repère : survol à 6,5 s, clic à 7 s
+  [7.62, 190, 8 - BUB.h + 92, SP.cur],           // sur la bulle, sous la pastille : survol à 8 s, clic à 8,5 s
+  [9.06, 210, 96, SP.cur], [9.60, 40, 254, SP.cur], [10.24, 150, 340, SP.curSlow],
+  [11.60, 236, 390, SP.slow], [12.40, 250, 120, SP.slow], [13.94, 70, -22, SP.cur],
+  [14.62, 0, 0, SP.cur], [15.40, 22, 16, SP.cur],
 ];
 // cible de survol de la barre 16 h, connue une fois le graphique posé
 const BAR16 = { x: -330 + X0 + 8 * (BW + GAP) + BW / 2, y: -110 + BASE_Y - (BARS[8] + DEAL[8]) * MAXH };
 moves[moves.length - 2][1] = BAR16.x + 6; moves[moves.length - 2][2] = BAR16.y + 14;
 const CUR = { x: track(moves.map(m => [m[0], m[1], m[3]])), y: track(moves.map(m => [m[0], m[2], m[3]])) };
-const clicks = [0.0, 3.0, 4.0, 5.0, 6.5, 7.5, 8.0, 12.5];
+const clicks = [0.0, 3.0, 4.0, 5.0, 7.0, 8.5, 9.5, 10.0, 14.5];
 const DRAG = [0.5, 2.0];
 const pressKeys = [];
 for (const c of clicks) { pressKeys.push([c, 1, SP.press], [c + 0.11, 0, SP.rel]); }
 pressKeys.push([DRAG[0], 1, SP.press], [DRAG[1], 0, SP.rel]);
 const PRESS = track(pressKeys);
 const shapePress = track([[0.0, 1, SP.press], [0.11, 0, SP.rel], [3.0, 1, SP.press], [3.11, 0, SP.rel],
-  [5.0, 1, SP.press], [5.11, 0, SP.rel], [6.5, 1, SP.press], [6.61, 0, SP.rel], [12.5, 1, SP.press], [12.61, 0, SP.rel]]);
-const ctaPress = track([[8.0, 1, SP.press], [8.11, 0, SP.rel]]);
-const plusPress = track([[7.5, 1, SP.press], [7.61, 0, SP.rel]]);
+  [5.0, 1, SP.press], [5.11, 0, SP.rel], [7.0, 1, SP.press], [7.11, 0, SP.rel], [8.5, 1, SP.press], [8.61, 0, SP.rel],
+  [14.5, 1, SP.press], [14.61, 0, SP.rel]]);
+// survol : le repère, puis la bulle, grossissent un peu sous le curseur, et retombent au clic
+const hoverK = track([[6.5, 0.06, SP.snap], [7.0, 0, SP.press], [8.0, 0.018, SP.snap], [8.5, 0, SP.press]]);
+const ctaPress = track([[10.0, 1, SP.press], [10.11, 0, SP.rel]]);
+const plusPress = track([[9.5, 1, SP.press], [9.61, 0, SP.rel]]);
 
 // --- curseur « Remise » : manipulation directe ---
 const SL = { left: -280, W: 560, f0: 0.3, D: 150 };
@@ -502,31 +524,35 @@ const KN = {
 // --- apparitions : chaque contenu a ses propres temps d'entrée et de sortie ---
 function vis(tin, tout, sIn, sOut) { return track([[tin, 1, sIn || SP.in], [tout, 0, sOut || SP.out]]); }
 const V = {
-  btn: vis(13.58, 0.06), tg: vis(2.52, 3.36), tabs: vis(3.52, 4.36), pub: vis(4.54, 5.02),
-  map: vis(5.10, 6.60, SP.soft, SP.snap), pin: vis(5.18, 6.50), card: vis(6.66, 8.0), cta: vis(6.92, 8.38, SP.fast),
-  ctaBg: track([[6.92, 1, SP.fast], [8.62, 0, null]]), ctaRise: track([[6.92, 1, SP.in], [9.0, 0, null]]),    // disparaît quand la forme est devenue noire dessous
-  load: vis(8.46, 8.98), check: vis(9.0, 9.42), done: vis(9.14, 9.42), head: vis(9.50, 10.40, SP.fast), sac: vis(9.60, 10.40), code: vis(9.56, 10.40), cap: vis(10.0, 10.40),
-  isC: vis(10.60, 10.96), isE: vis(11.10, 11.92), toast: vis(12.08, 12.48), chart: vis(12.62, 13.40), tip: vis(13.02, 13.40),
-  sideM: track([[0, 1], [5.40, 0, SP.out], [11.92, 1, SP.in]]), sideC: track([[0, 0], [5.48, 1, SP.in], [11.88, 0, SP.out]]),
+  btn: vis(15.58, 0.06), tg: vis(2.52, 3.36), tabs: vis(3.52, 4.36), pub: vis(4.54, 5.02),
+  map: vis(5.10, 8.60, SP.soft, SP.snap), pin: vis(5.18, 7.0), tail: vis(5.18, 8.5), cta: vis(8.92, 10.38, SP.fast),
+  ctaBg: track([[8.92, 1, SP.fast], [10.62, 0, null]]), ctaRise: track([[8.92, 1, SP.in], [11.0, 0, null]]),    // disparaît quand la forme est devenue noire dessous
+  load: vis(10.46, 10.98), check: vis(11.0, 11.42), done: vis(11.14, 11.42), head: vis(11.50, 12.40, SP.fast), sac: vis(11.60, 12.40), code: vis(11.56, 12.40), cap: vis(12.0, 12.40),
+  isC: vis(12.60, 12.96), isE: vis(13.10, 13.92), toast: vis(14.08, 14.48), chart: vis(14.62, 15.40), tip: vis(15.02, 15.40),
+  sideM: track([[0, 1], [5.94, 0, SP.out], [13.92, 1, SP.in]]), sideC: track([[0, 0], [6.0, 1, SP.in], [13.88, 0, SP.out]]),
 };
-const cardIn = cardParts.map(([e, tin]) => vis(tin, 8.0));
-const badgePop = track([[7.0, 1, SP.pop], [8.0, 0, SP.out]]);
-const pinPops = [5.92, 6.0, 6.08, 6.16].map(t0 => track([[t0, 1, SP.pop], [6.56, 0, SP.out]]));
+const cardIn = cardParts.map(([e, tin]) => vis(tin, 10.0));
+const badgePop = track([[7.5, 1, SP.pop], [10.0, 0, SP.out]]);          // la pastille arrive dans la bulle et reste dans la fiche
+const flipK = track([[8.5, 1, SP.morph], [10.4, 0, null]]);             // titre et prix : 0 dans la bulle, 1 dans la fiche
+const flipP = track([[8.58, 1, SP.morph], [10.4, 0, null]]);            // le prix ne glisse à gauche qu'une fois le titre passé au-dessus
+const pinPops = [6.0, 6.08, 6.16, 6.24].map(t0 => track([[t0, 1, SP.pop], [8.56, 0, SP.out]]));
+const pinDim = track([[7.0, 1, SP.in], [9.6, 0, null]]);                 // les autres repères s'effacent derrière la bulle
+const markerPop = track([[7.04, 1, SP.pop], [8.56, 0, SP.out]]);
 const ringT = 5.5;
-const qty = track([[7.52, 1, SP.roll], [9.2, 0, null]]), cta8 = track([[7.56, 1, SP.roll], [9.2, 0, null]]);
+const qty = track([[9.52, 1, SP.roll], [11.2, 0, null]]), cta8 = track([[9.56, 1, SP.roll], [11.2, 0, null]]);
 const slText = track([[0.28, 1, SP.in], [2.30, 0, SP.out]]);
-const codeIn = [9.56, 9.68, 9.80, 9.92].map(t0 => vis(t0, 10.40, SP.pop));
-const isTick = track([[11.5, 1, SP.roll], [12.6, 0, null]]);
-const routeK = t => 0.05 + 0.2 * clamp((t - 11.06) / 0.9, 0, 1);    // le point avance à vitesse constante vers la boutique
+const codeIn = [11.56, 11.68, 11.80, 11.92].map(t0 => vis(t0, 12.40, SP.pop));
+const isTick = track([[13.5, 1, SP.roll], [14.6, 0, null]]);
+const routeK = t => 0.05 + 0.2 * clamp((t - 13.06) / 0.9, 0, 1);    // le point avance à vitesse constante vers la boutique
 const artT = {   // pastille de l'île compacte (centre −92, −60, Ø 42) → vignette ouverte (centre −278 + 66, −30)
-  x: track([[10.98, -300 + 22 + ART / 2, SP.morph], [13.0, -92, null]]),
-  y: track([[10.98, -30, SP.morph], [13.0, -60, null]]),
-  s: track([[10.98, ART, SP.morph], [13.0, 42, null]]),
-  r: track([[10.98, 30, SP.morph], [13.0, 21, null]]),
-  v: vis(10.60, 11.92),
+  x: track([[12.98, -300 + 22 + ART / 2, SP.morph], [15.0, -92, null]]),
+  y: track([[12.98, -30, SP.morph], [15.0, -60, null]]),
+  s: track([[12.98, ART, SP.morph], [15.0, 42, null]]),
+  r: track([[12.98, 30, SP.morph], [15.0, 21, null]]),
+  v: vis(12.60, 13.92),
 };
-const barIn = BARS.map((h, i) => track([[12.60 + i * 0.026, 1, SP.bar], [13.40, 0, SP.out]]));
-const dealIn = DEAL.map((h, i) => h ? track([[i === 8 ? 12.96 : 12.84 + (i - 6) * 0.05, 1, SP.pop], [13.40, 0, SP.out]]) : null);
+const barIn = BARS.map((h, i) => track([[14.60 + i * 0.026, 1, SP.bar], [15.40, 0, SP.out]]));
+const dealIn = DEAL.map((h, i) => h ? track([[i === 8 ? 14.96 : 14.84 + (i - 6) * 0.05, 1, SP.pop], [15.40, 0, SP.out]]) : null);
 
 /* =========================================================================
    seek(t)
@@ -547,14 +573,14 @@ function seek(T) {
   let cx = SH.cx(t), cy = SH.cy(t), w = SH.w(t), h = SH.h(t), r = SH.r(t);
   // l'étirement du curseur s'ajoute à la forme, ancré à gauche
   w += sl.stretch; cx += sl.stretch / 2; h *= 1 - 0.12 * sl.stretch / SL.D;
-  const ps = 1 - 0.035 * shapePress(t);
+  const ps = (1 - 0.035 * shapePress(t)) * (1 + hoverK(t));
   const W = w * ps, H = h * ps, R = Math.min(r * ps, H / 2, W / 2);
   const sx0 = cx - W / 2, sy0 = cy - H / 2;
   shape.style.left = px(sx0); shape.style.top = px(sy0);
   shape.style.width = px(W); shape.style.height = px(H); shape.style.borderRadius = px(R);
   const lab = SHL.map(f => f(t));
   shape.style.background = fromLab(lab);
-  const sa = clamp(SH.sh(t), 0, 1);
+  const sa = clamp(SH.sh(t), 0, 1.5);   // au-delà de 1 : survol, l'ombre se creuse
   shape.style.boxShadow = '0 1px 2px rgba(40,28,18,' + (0.06 * sa).toFixed(3) + '),0 12px 26px -8px rgba(40,28,18,' + (0.14 * sa).toFixed(3) +
     '),0 34px 64px -22px rgba(40,28,18,' + (0.2 * sa).toFixed(3) + ')';
   const pressT = 'translate(' + px(cx) + ',' + px(cy) + ') scale(' + ps.toFixed(4) + ') translate(' + px(-cx) + ',' + px(-cy) + ')';
@@ -601,19 +627,36 @@ function seek(T) {
   const rk = step(t - ringT, SP.slow);
   const rr = 40 + 222 * rk;
   ring.style.left = px(-rr); ring.style.top = px(-rr); ring.style.width = px(2 * rr); ring.style.height = px(2 * rr);
-  ring.style.opacity = (t > ringT ? (1 - 0.55 * rk) : 0).toFixed(3);
-  others.forEach((p, i) => { const k = pinPops[i](t); p.style.transform = 'scale(' + Math.max(0, k).toFixed(4) + ')'; p.style.opacity = clamp(k * 1.5, 0, 1).toFixed(3); });
+  // l'onde de diffusion (côté commerçant) s'efface quand on passe côté client
+  ring.style.opacity = (t > ringT ? (1 - 0.55 * rk) * (1 - clamp(step(t - 6.0, SP.soft), 0, 1)) : 0).toFixed(3);
+  const pd = clamp(pinDim(t), 0, 1);
+  others.forEach((p, i) => { const k = pinPops[i](t); p.style.transform = 'scale(' + (Math.max(0, k) * (1 - 0.1 * pd)).toFixed(4) + ')'; p.style.opacity = (clamp(k * 1.5, 0, 1) * (1 - 0.62 * pd)).toFixed(3); });
+  const mk = markerPop(t);
+  marker.style.transform = 'scale(' + Math.max(0, mk).toFixed(4) + ')'; marker.style.opacity = clamp(mk * 1.5, 0, 1).toFixed(3);
   const lift = clamp(-cy / 54, 0, 1.2);
   pinShadow.style.left = px(-38 - 14 * lift); pinShadow.style.width = px(76 + 28 * lift);
   pinShadow.style.top = px(34); pinShadow.style.height = px(14);
   pinShadow.style.opacity = (clamp(V.pin(t), 0, 1) * (1 - 0.6 * lift)).toFixed(3);
   show(gPin, V.pin(t), 4); gPin.style.transform = 'translate(' + px(cx) + ',' + px(cy) + ')';
+  if (show(tail, V.tail(t), 0) > 0) {   // la pointe suit le bas de la forme et prend sa couleur
+    tail.style.transform = 'translate(' + px(cx - 12) + ',' + px(cy + h / 2 - 2) + ')';
+    tail.style.borderTopColor = fromLab(lab);
+  }
   // ---- 7. fiche ----
   cardParts.forEach(([e], i) => show(e, cardIn[i](t)));
+  // bulle → fiche : l'en-tête suit le bord haut de la forme ; le titre et le prix glissent de leur
+  // place dans la bulle à leur place dans la fiche (le prix part un peu après le titre)
+  const oy = t < 9.8 ? Math.max(0, cy - h / 2 + 325) : 0, fk = flipK(t);
+  for (const e of cardHead) e.style.transform = 'translateY(' + px(oy) + ')';
   const bp = badgePop(t);
-  badge.style.transform = 'scale(' + clamp(bp, 0, 1.2).toFixed(4) + ')'; badge.style.opacity = clamp(bp * 1.4, 0, 1).toFixed(3);
-  // le contenu de la fiche reste dans la forme pendant qu'elle s'ouvre
-  gCard.style.clipPath = 'inset(' + px(Math.max(0, sy0 + 325)) + ' ' + px(Math.max(0, 280 - (sx0 + W))) + ' ' + px(Math.max(0, 325 - (sy0 + H))) + ' ' + px(Math.max(0, sx0 + 280)) + ' round ' + px(R) + ')';
+  badge.style.transform = 'translateY(' + px(oy) + ') scale(' + clamp(bp, 0, 1.2).toFixed(4) + ')'; badge.style.opacity = clamp(bp * 1.4, 0, 1).toFixed(3);
+  offerT.style.transform = 'translate(0px,' + px(lerp(BUB.titleY - 150, 0, fk) + oy) + ') scale(' + lerp(BUB.titleS, 1, fk).toFixed(4) + ')';
+  const bpx = BUB.right - offerP.offsetWidth * BUB.priceS;   // prix aligné à droite dans la bulle
+  const fp = flipP(t);
+  offerP.style.transform = 'translate(' + px(lerp(bpx - 36, 0, fp)) + ',' + px(lerp(BUB.priceY - 262, 0, fk) + oy) + ') scale(' + lerp(BUB.priceS, 1, fp).toFixed(4) + ')';
+  // le contenu reste dans la forme (rognage exprimé dans le repère du calque, avant l'appui)
+  { const lx0 = cx - w / 2, ly0 = cy - h / 2;
+    gCard.style.clipPath = 'inset(' + px(Math.max(0, ly0 + 325)) + ' ' + px(Math.max(0, 280 - (lx0 + w))) + ' ' + px(Math.max(0, 325 - (ly0 + h))) + ' ' + px(Math.max(0, lx0 + 280)) + ' round ' + px(R / ps) + ')'; }
   const q = qty(t);
   qtyA.style.transform = 'translateY(' + px(-30 * q) + ')'; qtyA.style.opacity = clamp(1 - q * 1.6, 0, 1).toFixed(3);
   qtyB.style.transform = 'translateY(' + px(30 * (1 - q)) + ')'; qtyB.style.opacity = clamp(q * 1.6 - 0.3, 0, 1).toFixed(3);
@@ -637,13 +680,13 @@ function seek(T) {
   ctaB.style.transform = 'translateY(' + px(30 * (1 - c8)) + ')'; ctaB.style.opacity = clamp(c8 * 1.6 - 0.3, 0, 1).toFixed(3);
   // ---- 8. chargement / coche ----
   show(gLoad, V.load(t), 3);
-  const la = (t - 8.4) * 400;
+  const la = (t - 10.4) * 400;
   arc.setAttribute('transform', 'rotate(' + la.toFixed(2) + ')');
-  arc.setAttribute('stroke-dasharray', (34 + 26 * Math.sin((t - 8.4) * 7)).toFixed(2) + ' 200');
+  arc.setAttribute('stroke-dasharray', (34 + 26 * Math.sin((t - 10.4) * 7)).toFixed(2) + ' 200');
   show(gCheck, V.check(t), 0);
-  const dk = clamp(step(t - 9.0, SP.snap), 0, 1);
+  const dk = clamp(step(t - 11.0, SP.snap), 0, 1);
   ck.setAttribute('stroke-dashoffset', (1 - dk).toFixed(4));
-  ckSvg.style.transform = 'translateX(' + px(-124 * clamp(step(t - 9.06, SP.morph), 0, 1.05)) + ')';
+  ckSvg.style.transform = 'translateX(' + px(-124 * clamp(step(t - 11.06, SP.morph), 0, 1.05)) + ')';
   show(gDone, V.done(t));
   // ---- 9. code ----
   // l'en-tête fait partie du ticket : il se découvre avec la forme (rognage exact, coins compris),
@@ -677,7 +720,8 @@ function seek(T) {
   // ---- 12. graphique ----
   const chv = V.chart(t);
   show(chHead, chv); show(chSum, chv); show(chAxis, chv);
-  gChart.style.clipPath = 'inset(' + px(Math.max(0, sy0 + 110)) + ' ' + px(Math.max(0, 330 - (sx0 + W))) + ' ' + px(Math.max(0, 410 - (sy0 + H))) + ' ' + px(Math.max(0, sx0 + 330)) + ' round ' + px(R) + ')';
+  { const lx0 = cx - w / 2, ly0 = cy - h / 2;   // même rognage que la fiche, dans le repère du calque
+    gChart.style.clipPath = 'inset(' + px(Math.max(0, ly0 + 110)) + ' ' + px(Math.max(0, 330 - (lx0 + w))) + ' ' + px(Math.max(0, 410 - (ly0 + h))) + ' ' + px(Math.max(0, lx0 + 330)) + ' round ' + px(R / ps) + ')'; }
   BARS.forEach((hv, i) => {
     const k = barIn[i](t), bh = Math.max(0, hv * MAXH * k);
     const e = barEls[i];
@@ -728,15 +772,16 @@ function soundEvents() {
   // impact du repère : premier passage de la forme par sa position de repos après le lâcher
   let tImp = 5.28; while (SH.cy(tImp) < 0 && tImp < 6) tImp += 0.0005;
   ev.push({ t: tImp, k: 'drop', x: mid(tImp) }, { t: ringT, k: 'ring', x: 0 });
-  [5.92, 6.0, 6.08, 6.16].forEach((t, i) => ev.push({ t: t + 0.06, k: 'pin', v: i, x: screenX(OTHER_PINS[i][0], t + 0.06) }));
-  ev.push({ t: 6.6, k: 'open', x: 0 }, { t: 7.06, k: 'badge', x: screenX(230, 7.06) }, { t: 7.52, k: 'roll', x: cur(7.52) });
-  [8.5, 8.625, 8.75, 8.875].forEach((t, i) => ev.push({ t, k: 'spin', v: i, x: 0 }));   // le chargement tique en doubles-croches
-  ev.push({ t: 9.02, k: 'success', x: 0 });
-  [9.56, 9.68, 9.80, 9.92].forEach((t, i) => ev.push({ t: t + 0.05, k: 'letter', v: i, x: screenX(-112 + 75 * i, t + 0.05) }));
-  ev.push({ t: 10.52, k: 'island', x: 0 }, { t: 11.02, k: 'expand', x: 0 }, { t: 11.5, k: 'step', x: screenX(250, 11.5) },
-          { t: 12.02, k: 'notify', x: 0 });
-  BARS.forEach((h, i) => ev.push({ t: 12.62 + i * 0.026 + 0.05, k: 'bar', v: i, x: screenX(-330 + X0 + i * (BW + GAP) + BW / 2, 12.67 + i * 0.026) }));
-  ev.push({ t: 12.99, k: 'deal', x: screenX(BAR16.x, 12.99) }, { t: 13.04, k: 'tip', x: screenX(BAR16.x, 13.04) }, { t: 13.52, k: 'close', x: 0 });
+  [6.0, 6.08, 6.16, 6.24].forEach((t, i) => ev.push({ t: t + 0.06, k: 'pin', v: i, x: screenX(OTHER_PINS[i][0], t + 0.06) }));
+  ev.push({ t: 6.5, k: 'hover', x: cur(6.5) }, { t: 7.06, k: 'bubble', x: mid(7.06) }, { t: 7.56, k: 'badge', x: screenX(190, 7.56) },
+          { t: 8.0, k: 'hover', x: cur(8.0) }, { t: 8.6, k: 'open', x: 0 }, { t: 9.52, k: 'roll', x: cur(9.52) });
+  [10.5, 10.625, 10.75, 10.875].forEach((t, i) => ev.push({ t, k: 'spin', v: i, x: 0 }));   // le chargement tique en doubles-croches
+  ev.push({ t: 11.02, k: 'success', x: 0 });
+  [11.56, 11.68, 11.80, 11.92].forEach((t, i) => ev.push({ t: t + 0.05, k: 'letter', v: i, x: screenX(-112 + 75 * i, t + 0.05) }));
+  ev.push({ t: 12.52, k: 'island', x: 0 }, { t: 13.02, k: 'expand', x: 0 }, { t: 13.5, k: 'step', x: screenX(250, 13.5) },
+          { t: 14.02, k: 'notify', x: 0 });
+  BARS.forEach((h, i) => ev.push({ t: 14.62 + i * 0.026 + 0.05, k: 'bar', v: i, x: screenX(-330 + X0 + i * (BW + GAP) + BW / 2, 14.67 + i * 0.026) }));
+  ev.push({ t: 14.99, k: 'deal', x: screenX(BAR16.x, 14.99) }, { t: 15.04, k: 'tip', x: screenX(BAR16.x, 15.04) }, { t: 15.52, k: 'close', x: 0 });
   return ev.sort((a, b) => a.t - b.t);
 }
 
