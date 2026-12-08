@@ -23,7 +23,11 @@ async function openPage(browser) {
 }
 async function shoot(page, t, file) {
   await page.evaluate(t => window.seek(t), t);
-  await page.screenshot({ path: file, clip: { x: 0, y: 0, width: W, height: H }, animations: 'disabled' });
+  const png = await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: W, height: H }, animations: 'disabled' });
+  // écriture atomique : une image interrompue (arrêt de la machine) ne passe jamais pour finie,
+  // et un rendu relancé reprend là où il s'était arrêté
+  fs.writeFileSync(file + '.part', png);
+  fs.renameSync(file + '.part', file);
 }
 
 (async () => {

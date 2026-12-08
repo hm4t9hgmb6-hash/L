@@ -278,9 +278,11 @@ const gDone = el(inside, 'div', 't', 'left:-96px;top:230px;color:#fff;font-size:
 
 /* ---- sac qui court : la mascotte de la marque (GIF d'origine, 10 images à 70 ms) ----
    Le cycle est recalé sur la musique : 10 images en 0,5 s, soit un pas par croche, et les
-   images 2 et 7 (pied au sol) tombent pile sur la grille des croches. Le sac est toujours
-   posé sur un aplat crème, la couleur de fond du GIF : aucun détourage nécessaire. */
-const SAC = { n: 10, fw: 374, fh: 552, draw: 504, dt: 0.05, phase: 0.1 };
+   images 2 et 7 (pied au sol) tombent sur la grille des croches. Le changement d'image est
+   décalé d'une demi-image vidéo (1/120 s) : il tombe entre deux images, hors de l'obturateur,
+   si bien que chaque image vidéo montre un seul dessin net, comme en animation traditionnelle.
+   Le sac est toujours posé sur un aplat crème, la couleur de fond du GIF : aucun détourage. */
+const SAC = { n: 10, fw: 374, fh: 552, draw: 504, dt: 0.05, phase: 0.1 - 1 / 120 };
 const sacImgs = [];
 const sacFrame = t => Math.floor((t + SAC.phase) / SAC.dt + 1e-6) % SAC.n;
 function sacSprite(parent, src, drawH, cx, cy) {   // dessin de hauteur drawH, centré en (cx, cy)
