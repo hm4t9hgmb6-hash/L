@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dealmarket — essai de style : la boulangère</title>
+<style>
+@font-face { font-family: "Geist"; src: url("../fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+html, body { margin: 0; padding: 0; background: #2b2622; overflow: hidden; }
+#stage { position: relative; width: 1080px; height: 1920px; overflow: hidden; transform-origin: 0 0;
+  font-family: "Geist", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+#scene { position: absolute; left: 0; top: 0; }
+#scene text { font-family: "Geist", system-ui, sans-serif; }
+#hud { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; pointer-events: none; }
+#hud .ln { position: absolute; left: 0; width: 1080px; text-align: center; white-space: nowrap;
+  font-weight: 800; font-size: 100px; line-height: 1; letter-spacing: -0.04em; color: #1B2A4A;
+  text-shadow: 0 0 22px rgba(251, 230, 204, 0.95), 0 0 44px rgba(251, 230, 204, 0.7); }
+#hud .stk { text-shadow: none; }
+#hud .w { display: inline-block; transform-origin: 50% 85%; }
+#hud .hi { color: #FF6A1F; }
+#hud .stk { background: #FF6A1F; color: #FFF1E0; border-radius: 30px; padding: 6px 26px 14px; margin-left: 6px; }
+#hud .pill { position: absolute; display: flex; align-items: center; gap: 14px; height: 64px; padding: 0 28px 0 18px;
+  border-radius: 32px; background: #1B2A4A; color: #FFF1E0; font-weight: 700; font-size: 38px; letter-spacing: -0.02em; }
+#hud .logo { position: absolute; left: 0; width: 1080px; display: flex; justify-content: center; align-items: center; gap: 16px;
+  color: #FFF1E0; font-weight: 800; font-size: 60px; letter-spacing: -0.045em; }
+#hud svg { overflow: visible; }
+</style>
+</head>
+<body>
+<div id="stage"><svg id="scene" width="1080" height="1920" viewBox="0 0 1080 1920"></svg><div id="hud"></div></div>
+<script>
+'use strict';
+/* =========================================================================
+   Essai de style « la boulangère » — 6,5 s, 1080 × 1920.
+   19 h : il reste des croissants. La boulangère les met en ligne d'un coup
+   de pouce ; le sac mascotte surgit du comptoir, les attrape et file chez
+   le voisin. Tout est calculé depuis t dans seek(t), comme la boucle.
+   ========================================================================= */
+const Q = new URLSearchParams(location.search);
+const W = 1080, H = 1920, DUR = 6.5, BEAT = 0.5, TAU = Math.PI * 2;
+const NS = 'http://www.w3.org/2000/svg';
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const ss = (a, b, x) => { const k = clamp((x - a) / (b - a), 0, 1); return k * k * (3 - 2 * k); };
+const r2 = v => Math.round(v * 100) / 100;
+const r4 = v => Math.round(v * 10000) / 10000;
+const rad = d => d * Math.PI / 180;
+const NNBSP = ' ', MINUS = '−';
+
+/* ---------- palette : celle du sac (orange, bleu nuit, crème) + un décor chaud ---------- */
+const C = {
+  navy: '#1B2A4A', orange: '#FF6A1F', cream: '#FFF1E0', ink: '#161412', white: '#FFFFFF', muted: '#8C827A',
+  wall: '#FBE6CC', wallLow: '#F4D3AE', trim: '#E8BB8C',
+  sky1: '#FFD592', sky2: '#FFAF79', sky3: '#F98B73', sun: '#FFF2C9', roofFar: '#F2A887', roofNear: '#DD7E67', lit: '#FFE9AB',
+  wood: '#DE9F68', woodDark: '#B8763F', woodLight: '#EEBB86',
+  counter: '#25485C', counterDark: '#1D3C4E', counterTop: '#EEB77E', counterEdge: '#C98A52',
+  skin: '#F3B48F', skinShade: '#E19A72', cheek: '#F2857A', mouth: '#5E2127', tongue: '#F07C7A',
+  hair: '#3B261F', hairHi: '#5E3E31',
+  shirt: '#8BAFD2', shirtShade: '#7398BE', apron: '#1B2A4A', apronHi: '#283B62',
+  bread: '#E6A65E', breadDark: '#BF7738', breadHi: '#F8CF94',
+  crois: '#F3B65E', croisMid: '#E59E47', croisDark: '#C97B34', croisHi: '#FFDD9C',
+  basket: '#CC8D50', basketDark: '#A96F38', basketHi: '#E0A86A',
+  leaf: '#5E9C72', leafDark: '#4A825D', pot: '#D9734E', potDark: '#BC5D3B',
+};
+
+/* ---------- ressorts en forme close (comme dans la boucle) ---------- */
+function spring(response, damping) { return { w: TAU / response, z: damping }; }
+const SP = {
+  pop: spring(0.34, 0.6), snap: spring(0.24, 0.8), soft: spring(0.5, 0.88), slow: spring(0.8, 0.95),
+  cam: spring(0.62, 0.96), look: spring(0.16, 0.92), face: spring(0.2, 0.72), arm: spring(0.36, 0.7),
+  body: spring(0.42, 0.55), fast: spring(0.1, 1), out: spring(0.16, 1), wob: spring(0.3, 0.32), in: spring(0.3, 0.8),
+};
+function step(dt, s) {
+  if (dt <= 0) return 0;
+  if (!s) return 1;
+  const w = s.w, z = s.z;
+  if (z >= 1) { const x = w * dt; return 1 - Math.exp(-x) * (1 + x); }
+  const wd = w * Math.sqrt(1 - z * z), e = Math.exp(-z * w * dt);
+  return 1 - e * (Math.cos(wd * dt) + (z * w / wd) * Math.sin(wd * dt));
+}
+// Une valeur qui change de cible plusieurs fois : un ressort par changement, à partir de v0.
+function track(keys, v0, def) {
+  keys = keys.slice().sort((a, b) => a[0] - b[0]);
+  return t => {
+    let v = v0, prev = v0;
+    for (const k of keys) { const d = k[1] - prev; prev = k[1]; if (d) v += d * step(t - k[0], k.length > 2 ? k[2] : def); }
+    return v;
+  };
+}
+// Poses : [t, ressort, {prop: valeur}] → une piste par propriété.
+function poses(init, list, def) {
+  const o = {};
+  for (const p of Object.keys(init))
+    o[p] = track(list.filter(e => p in e[2]).map(e => [e[0], e[2][p], e[1] === undefined ? def : e[1]]), init[p], def);
+  return o;
+}
+const vis = (tin, tout, sIn, sOut) => track([[tin, 1, sIn || SP.pop], [tout, 0, sOut || SP.out]], 0);
+// impulsion de rebond sur chaque temps : creux rapide puis retour (la scène « groove »)
+function groove(t) { const p = ((t % BEAT) + BEAT) % BEAT, u = p / 0.085; return u * Math.exp(1 - u); }
+
+/* ---------- SVG ---------- */
+const svg = document.getElementById('scene');
+function S(tag, at, parent) {
+  const e = document.createElementNS(NS, tag);
+  if (at) for (const k in at) e.setAttribute(k, at[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function A(e, at) { for (const k in at) e.setAttribute(k, typeof at[k] === 'number' ? r2(at[k]) : at[k]); }
+function T(e, tr) { e.setAttribute('transform', tr); }
+function txt(parent, x, y, s, at) {
+  const e = S('text', Object.assign({ x, y }, at), parent); e.textContent = s; return e;
+}
+const defs = S('defs', {}, svg);
+function grad(id, kind, at, stops) {
+  const g = S(kind, Object.assign({ id, gradientUnits: 'userSpaceOnUse' }, at), defs);
+  for (const [o, c, a] of stops) S('stop', { offset: o, 'stop-color': c, 'stop-opacity': a == null ? 1 : a }, g);
+  return g;
+}
+
+/* ---------- calques (de l'arrière vers l'avant) ---------- */
+const gCam = S('g', {}, svg);
+const L = {};
+for (const k of ['bg', 'bakerBody', 'crBack', 'mBehind', 'counter', 'onCounter', 'basketIn', 'basketFront', 'mFront', 'arms', 'crFront', 'fx'])
+  L[k] = S('g', {}, gCam);
+
+/* =========================================================================
+   Décor : mur, fenêtre au coucher du soleil, étagères presque vides, comptoir
+   ========================================================================= */
+const BG = L.bg;
+S('rect', { x: -200, y: -200, width: W + 400, height: H + 400, fill: C.wall }, BG);
+grad('halo', 'radialGradient', { cx: 450, cy: 930, r: 470 }, [[0, '#FFF8EE', 0.95], [0.55, '#FFF8EE', 0.5], [1, '#FFF8EE', 0]]);
+S('circle', { cx: 450, cy: 930, r: 470, fill: 'url(#halo)' }, BG);
+S('rect', { x: -200, y: 1150, width: W + 400, height: 400, fill: C.wallLow }, BG);
+S('rect', { x: -200, y: 1142, width: W + 400, height: 12, fill: C.trim }, BG);
+
+// fenêtre
+const WIN = { x: 614, y: 574, w: 392, h: 446 };
+S('rect', { x: WIN.x - 18, y: WIN.y - 18, width: WIN.w + 36, height: WIN.h + 36, rx: 32, fill: C.navy }, BG);
+grad('sky', 'linearGradient', { x1: 0, y1: WIN.y, x2: 0, y2: WIN.y + WIN.h }, [[0, C.sky1], [0.6, C.sky2], [1, C.sky3]]);
+const glassClip = S('clipPath', { id: 'glass' }, defs);
+S('rect', { x: WIN.x, y: WIN.y, width: WIN.w, height: WIN.h, rx: 16 }, glassClip);
+const gGlass = S('g', { 'clip-path': 'url(#glass)' }, BG);
+S('rect', { x: WIN.x, y: WIN.y, width: WIN.w, height: WIN.h, fill: 'url(#sky)' }, gGlass);
+S('circle', { cx: 872, cy: 958, r: 74, fill: C.sun }, gGlass);
+S('circle', { cx: 872, cy: 958, r: 104, fill: C.sun, opacity: 0.25 }, gGlass);
+S('path', { fill: C.roofFar, d: 'M600 1030 V938 H648 V912 H700 V940 H756 L786 904 H850 V928 H902 V892 H930 V928 H1020 V1030 Z' }, gGlass);
+S('path', { fill: C.roofNear, d: 'M600 1030 V972 H676 L698 948 H772 L792 972 H838 V952 H858 V972 H928 L950 958 H1020 V1030 Z' }, gGlass);
+for (const [x, y] of [[716, 984], [742, 984], [878, 988], [970, 990]]) S('rect', { x, y, width: 13, height: 17, rx: 3, fill: C.lit }, gGlass);
+const birds = [0, 1].map(() => S('path', { fill: 'none', stroke: C.navy, 'stroke-width': 4.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: 0.75 }, gGlass));
+S('rect', { x: WIN.x + WIN.w / 2 - 7, y: WIN.y, width: 14, height: WIN.h, fill: C.navy }, BG);
+S('rect', { x: WIN.x, y: WIN.y + 196, width: WIN.w, height: 14, fill: C.navy }, BG);
+S('rect', { x: WIN.x - 40, y: WIN.y + WIN.h + 16, width: WIN.w + 80, height: 22, rx: 7, fill: C.woodLight }, BG);
+S('rect', { x: WIN.x - 34, y: WIN.y + WIN.h + 38, width: WIN.w + 68, height: 8, rx: 4, fill: C.woodDark, opacity: 0.55 }, BG);
+// plante sur le rebord
+const gPlant = S('g', {}, BG);
+const PL = { x: 968, y: WIN.y + WIN.h + 16 };
+const leaves = [[-34, -62, -38], [0, -78, -6], [30, -60, 30], [-14, -44, -64], [18, -42, 62]].map(([dx, dy, a], i) =>
+  S('path', { fill: i % 2 ? C.leafDark : C.leaf, d: 'M0 0 C -14 -14 -12 -40 0 -54 C 12 -40 14 -14 0 0 Z' }, gPlant));
+S('path', { fill: C.pot, d: `M${PL.x - 30} ${PL.y - 52} H${PL.x + 30} L${PL.x + 24} ${PL.y} H${PL.x - 24} Z` }, gPlant);
+S('rect', { x: PL.x - 34, y: PL.y - 60, width: 68, height: 14, rx: 5, fill: C.potDark }, gPlant);
+
+// étagères : la journée est finie, il ne reste presque rien
+function shelf(y, x0, x1) {
+  S('rect', { x: x0, y, width: x1 - x0, height: 18, rx: 4, fill: C.wood }, BG);
+  S('rect', { x: x0 + 4, y: y + 18, width: x1 - x0 - 8, height: 7, rx: 3, fill: C.woodDark, opacity: 0.6 }, BG);
+  for (const bx of [x0 + 30, x1 - 44]) S('path', { fill: C.navy, d: `M${bx} ${y + 18} h14 v26 q0 6 -6 2 l-8 -10 z` }, BG);
+}
+function baguette(parent, x, y, len, ang) {
+  const g = S('g', { transform: `translate(${x} ${y}) rotate(${ang})` }, parent);
+  S('rect', { x: -13, y: -len, width: 26, height: len, rx: 13, fill: C.bread }, g);
+  S('rect', { x: 2, y: -len + 8, width: 7, height: len - 18, rx: 3.5, fill: C.breadDark, opacity: 0.25 }, g);
+  for (let k = 0; k < 4; k++) S('path', { d: `M-6 ${-len + 26 + k * 30} l10 -14`, stroke: C.breadHi, 'stroke-width': 5, 'stroke-linecap': 'round' }, g);
+}
+function boule(parent, x, y, rx, ry) {
+  S('ellipse', { cx: x, cy: y, rx, ry, fill: C.bread }, parent);
+  S('path', { d: `M${x - rx} ${y} a${rx} ${ry} 0 0 0 ${2 * rx} 0 z`, fill: C.breadDark, opacity: 0.22 }, parent);
+  for (let k = -1; k <= 1; k++) S('path', { d: `M${x + k * rx * 0.42 - 9} ${y - ry * 0.45} q9 -8 18 0`, stroke: C.breadHi, 'stroke-width': 5, fill: 'none', 'stroke-linecap': 'round' }, parent);
+}
+shelf(780, 36, 318);
+baguette(BG, 96, 744, 150, -16); baguette(BG, 122, 748, 166, -2); baguette(BG, 148, 744, 140, 14);
+S('path', { d: 'M66 720 H190 L182 776 Q181 782 174 782 H82 Q75 782 74 776 Z', fill: C.basket }, BG);
+S('rect', { x: 62, y: 714, width: 132, height: 14, rx: 7, fill: C.basketDark }, BG);
+for (const yy of [746, 764]) S('path', { d: `M80 ${yy} H178`, stroke: C.basketDark, 'stroke-width': 4, 'stroke-linecap': 'round' }, BG);
+S('rect', { x: 218, y: 714, width: 58, height: 66, rx: 14, fill: '#FFFFFF', opacity: 0.55 }, BG);
+S('rect', { x: 224, y: 703, width: 46, height: 15, rx: 5, fill: C.woodDark }, BG);
+for (const [cx, cy] of [[236, 764], [258, 766], [247, 748]]) S('circle', { cx, cy, r: 9, fill: C.bread }, BG);
+shelf(960, 36, 296);
+boule(BG, 104, 930, 54, 30);
+S('rect', { x: 178, y: 950, width: 98, height: 10, rx: 5, fill: C.woodDark, opacity: 0.8 }, BG);
+for (const [cx, cy] of [[196, 946], [214, 947], [244, 946], [262, 947]]) S('circle', { cx, cy, r: 3, fill: C.breadDark }, BG);
+
+// comptoir
+const CT = { top: 1336, edge: 1358, front: 1376 };
+const CNT = L.counter;
+S('rect', { x: -200, y: CT.top, width: W + 400, height: CT.edge - CT.top, fill: C.counterTop }, CNT);
+S('rect', { x: -200, y: CT.edge, width: W + 400, height: CT.front - CT.edge, fill: C.counterEdge }, CNT);
+S('rect', { x: -200, y: CT.front, width: W + 400, height: 800, fill: C.counter }, CNT);
+S('rect', { x: -200, y: CT.front, width: W + 400, height: 12, fill: '#000', opacity: 0.12 }, CNT);
+S('path', { d: `M-200 ${CT.front + 52} H${W + 200}`, stroke: C.counterDark, 'stroke-width': 8 }, CNT);
+for (let x = 54; x < W; x += 162) S('path', { d: `M${x} ${CT.front + 52} V${H + 40}`, stroke: C.counterDark, 'stroke-width': 8 }, CNT);
+
+/* ---------- croissant (symbole réutilisé) ---------- */
+const croisG = S('g', { id: 'crois' }, defs);
+function seg(x, y, rx, ry, a, fill) { S('ellipse', { cx: 0, cy: 0, rx, ry, fill, transform: `translate(${x} ${y}) rotate(${a})` }, croisG); }
+seg(-50, 12, 12, 17, -44, C.croisDark); seg(50, 12, 12, 17, 44, C.croisDark);
+seg(-31, 1, 17, 22, -24, C.croisMid); seg(31, 1, 17, 22, 24, C.croisMid);
+seg(0, -4, 24, 27, 0, C.crois);
+S('path', { d: 'M-11 -20 Q0 -27 11 -20', stroke: C.croisHi, 'stroke-width': 6, fill: 'none', 'stroke-linecap': 'round' }, croisG);
+S('path', { d: 'M-38 -10 Q-31 -17 -23 -15', stroke: C.croisHi, 'stroke-width': 5, fill: 'none', 'stroke-linecap': 'round', opacity: 0.8 }, croisG);
+S('path', { d: 'M38 -10 Q31 -17 23 -15', stroke: C.croisHi, 'stroke-width': 5, fill: 'none', 'stroke-linecap': 'round', opacity: 0.8 }, croisG);
+
+/* ---------- panier sur le comptoir ---------- */
+const BSK = { x: 214, rim: 1262 };
+S('ellipse', { cx: BSK.x, cy: CT.top + 12, rx: 128, ry: 9, fill: C.navy, opacity: 0.14 }, L.onCounter);
+S('rect', { x: BSK.x - 120, y: BSK.rim - 10, width: 240, height: 20, rx: 10, fill: C.basketDark }, L.onCounter);
+const bf = L.basketFront;
+S('path', { d: `M${BSK.x - 114} ${BSK.rim} H${BSK.x + 114} L${BSK.x + 100} ${CT.top + 8} Q${BSK.x + 98} ${CT.top + 16} ${BSK.x + 90} ${CT.top + 16} H${BSK.x - 90} Q${BSK.x - 98} ${CT.top + 16} ${BSK.x - 100} ${CT.top + 8} Z`, fill: C.basket }, bf);
+for (let r = 0; r < 3; r++) for (let k = 0; k < 8; k++) {
+  const y = BSK.rim + 14 + r * 24, x = BSK.x - 96 + k * 27 + (r % 2) * 13;
+  if (x > BSK.x + 100 - r * 3) continue;
+  S('rect', { x, y, width: 18, height: 11, rx: 5.5, fill: (k + r) % 2 ? C.basketHi : C.basketDark, opacity: 0.85 }, bf);
+}
+S('rect', { x: BSK.x - 122, y: BSK.rim - 6, width: 244, height: 16, rx: 8, fill: C.basketHi }, bf);
+// étiquette prix plantée dans le panier
+
+/* =========================================================================
+   La boulangère : tête ronde, chignon, bandeau orange, chemise, tablier bleu nuit
+   ========================================================================= */
+const BK = { x: 450, y: 1012 };              // base du cou (repère du corps)
+const gBody = S('g', {}, L.bakerBody);
+const gTorso = S('g', {}, gBody);
+S('path', { fill: C.shirt, d: 'M-152 74 C-152 22 -122 2 -72 -2 L72 -2 C122 2 152 22 152 74 L164 430 L-164 430 Z' }, gTorso);
+S('path', { fill: C.shirtShade, d: 'M136 86 C148 94 152 100 153 110 L164 430 L132 430 Z' }, gTorso);
+S('path', { fill: C.shirtShade, d: 'M-136 86 C-148 94 -152 100 -153 110 L-164 430 L-132 430 Z' }, gTorso);
+S('path', { fill: C.skinShade, d: 'M-30 -2 L0 40 L30 -2 Z' }, gTorso);
+S('path', { fill: C.apron, d: 'M-74 66 Q-90 66 -90 82 L-106 430 L106 430 L90 82 Q90 66 74 66 Z' }, gTorso);
+S('path', { d: 'M-76 70 L-38 -2 M76 70 L38 -2', stroke: C.apron, 'stroke-width': 13, 'stroke-linecap': 'round' }, gTorso);
+S('rect', { x: -60, y: 176, width: 120, height: 84, rx: 14, fill: C.apronHi }, gTorso);
+S('path', { d: 'M-48 190 H48', stroke: C.cream, 'stroke-width': 3, 'stroke-dasharray': '7 7', opacity: 0.45 }, gTorso);
+const neck = S('rect', { x: -24, y: -44, width: 48, height: 52, rx: 12, fill: C.skinShade }, gBody);
+
+const gHead = S('g', {}, gBody);
+const bun = S('circle', { cx: 14, cy: -114, r: 44, fill: C.hair }, gHead);
+S('circle', { cx: 2, cy: -126, r: 14, fill: C.hairHi, opacity: 0.7 }, gHead);
+for (const sx of [-1, 1]) {
+  S('circle', { cx: sx * 97, cy: 10, r: 18, fill: C.skin }, gHead);
+  S('circle', { cx: sx * 98, cy: 11, r: 8, fill: C.skinShade }, gHead);
+}
+S('circle', { cx: 101, cy: 30, r: 6, fill: C.orange }, gHead);    // boucle d'oreille
+S('circle', { cx: 0, cy: 0, r: 100, fill: C.skin }, gHead);
+const gFace = S('g', {}, gHead);
+const cheeks = [-1, 1].map(sx => S('ellipse', { cx: sx * 56, cy: 34, rx: 18, ry: 11, fill: C.cheek, opacity: 0.55 }, gFace));
+const eyes = [-1, 1].map(sx => {
+  const g = S('g', {}, gFace);
+  const e = S('ellipse', { cx: 0, cy: 0, rx: 10, ry: 12.5, fill: C.navy }, g);
+  const h = S('circle', { cx: 3.2, cy: -4.5, r: 3.6, fill: C.white }, g);
+  const hp = S('path', { d: 'M-12 4 Q0 -10 12 4', fill: 'none', stroke: C.navy, 'stroke-width': 7, 'stroke-linecap': 'round' }, g);
+  return { g, e, h, hp, sx };
+});
+const brows = [-1, 1].map(sx => S('path', { d: 'M-14 2 Q0 -5 14 2', fill: 'none', stroke: C.hair, 'stroke-width': 8, 'stroke-linecap': 'round' }, gFace));
+S('ellipse', { cx: 0, cy: 26, rx: 9.5, ry: 7, fill: C.skinShade }, gFace);
+const mouthClip = S('clipPath', { id: 'mouthClip' }, defs);
+const mouthClipPath = S('path', {}, mouthClip);
+const mouth = S('path', { fill: C.mouth, stroke: C.mouth, 'stroke-width': 7, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, gFace);
+const tongue = S('ellipse', { fill: C.tongue, 'clip-path': 'url(#mouthClip)' }, gFace);
+// cheveux : calotte avec une frange qui balaie le front, puis le bandeau orange noué
+S('path', { fill: C.hair, d: 'M-101 -6 C-110 -70 -64 -108 0 -108 C64 -108 110 -70 102 -10 C92 -40 74 -58 46 -64 C30 -50 4 -44 -18 -50 C-46 -56 -66 -48 -80 -30 C-90 -18 -96 -10 -101 -6 Z' }, gHead);
+S('path', { d: 'M-40 -94 Q-8 -104 26 -98', stroke: C.hairHi, 'stroke-width': 7, fill: 'none', 'stroke-linecap': 'round', opacity: 0.8 }, gHead);
+S('path', { d: 'M-96 -46 C-60 -96 60 -96 96 -46', stroke: C.orange, 'stroke-width': 17, fill: 'none', 'stroke-linecap': 'round' }, gHead);
+const bow = S('g', { transform: 'translate(66 -84) rotate(28)' }, gHead);
+S('path', { d: 'M0 0 C-6 -22 -30 -26 -26 -6 C-24 6 -8 4 0 0 Z', fill: C.orange }, bow);
+S('path', { d: 'M0 0 C10 -20 34 -18 28 0 C24 10 8 6 0 0 Z', fill: C.orange }, bow);
+S('circle', { cx: 0, cy: 0, r: 7, fill: '#E2551A' }, bow);
+
+/* ---------- bras souples (deux segments, coude arrondi) et mains ---------- */
+const arms = [0, 1].map(() => {
+  const g = S('g', {}, L.arms);
+  return {
+    skin: S('path', { fill: 'none', stroke: C.skin, 'stroke-width': 40, 'stroke-linecap': 'round' }, g),
+    sleeve: S('path', { fill: 'none', stroke: C.shirt, 'stroke-width': 54, 'stroke-linecap': 'butt' }, g),
+    cuff: S('path', { fill: 'none', stroke: C.shirtShade, 'stroke-width': 56, 'stroke-linecap': 'butt' }, g),
+    g,
+  };
+});
+// main gauche (à l'écran) : moufle, pouce, doigts qui s'ouvrent pour le haussement d'épaules et le coucou
+const handLg = S('g', {}, arms[0].g);
+const fingersL = S('g', {}, handLg);
+for (const a of [-34, -8, 18]) S('rect', { x: -9, y: -58, width: 18, height: 36, rx: 9, fill: C.skin, transform: `rotate(${a})` }, fingersL);
+S('circle', { cx: 0, cy: 0, r: 30, fill: C.skin }, handLg);
+S('rect', { x: -48, y: -14, width: 34, height: 19, rx: 9.5, fill: C.skin, transform: 'rotate(-24)' }, handLg);
+
+/* ---------- téléphone (dos puis écran) tenu par la main droite ---------- */
+const PH = { w: 140, h: 284 };
+const gPhone = S('g', {}, arms[1].g);
+const gBack = S('g', {}, gPhone), gFront = S('g', {}, gPhone);
+S('rect', { x: -70, y: -142, width: 140, height: 284, rx: 26, fill: '#24222A' }, gBack);
+S('rect', { x: -58, y: -130, width: 58, height: 58, rx: 16, fill: '#34313A' }, gBack);
+for (const [cx, cy] of [[-43, -115], [-16, -88]]) S('circle', { cx, cy, r: 10, fill: '#121114', stroke: '#4B4752', 'stroke-width': 3 }, gBack);
+S('circle', { cx: -16, cy: -115, r: 4.5, fill: '#FFF4D6' }, gBack);
+const sticker = S('g', { transform: 'translate(16 46) rotate(12)' }, gBack);
+S('circle', { cx: 0, cy: 0, r: 34, fill: C.orange }, sticker);
+S('g', { transform: 'translate(-22 -22) scale(0.172)', fill: C.cream }, sticker).innerHTML =
+  '<path fill-rule="evenodd" d="M60 36 H132 L111.22 72 H100 A12 12 0 0 0 88 84 V172 A12 12 0 0 0 100 184 H108.78 L88 220 H60 A16 16 0 0 1 44 204 V52 A16 16 0 0 1 60 36 Z M151.57 38.11 A92 92 0 0 1 132 220 H108.78 L129.57 184 H132 A52 56 0 0 0 132 72 H132 Z"/>';
+// écran : l'offre du soir, prête à partir
+S('rect', { x: -70, y: -142, width: 140, height: 284, rx: 26, fill: C.ink }, gFront);
+S('rect', { x: -64, y: -136, width: 128, height: 272, rx: 20, fill: '#F6F1EA' }, gFront);
+S('rect', { x: -20, y: -129, width: 40, height: 11, rx: 5.5, fill: C.ink }, gFront);
+txt(gFront, -54, -100, 'Mon offre du soir', { 'font-size': 10, 'font-weight': 650, fill: C.muted });
+S('rect', { x: -56, y: -90, width: 112, height: 154, rx: 15, fill: C.white }, gFront);
+S('rect', { x: -48, y: -82, width: 96, height: 64, rx: 11, fill: C.cream }, gFront);
+S('use', { href: '#crois', transform: 'translate(-2 -48) scale(0.52)' }, gFront);
+S('rect', { x: 8, y: -78, width: 36, height: 16, rx: 8, fill: C.orange }, gFront);
+txt(gFront, 26, -66.3, MINUS + '60' + NNBSP + '%', { 'font-size': 9, 'font-weight': 800, fill: C.white, 'text-anchor': 'middle' });
+txt(gFront, -48, 2, 'Croissants ×6', { 'font-size': 12.5, 'font-weight': 760, fill: C.ink, 'letter-spacing': '-0.2' });
+txt(gFront, -48, 25, '4,00' + NNBSP + '€', { 'font-size': 16, 'font-weight': 800, fill: C.orange, 'letter-spacing': '-0.3' });
+txt(gFront, 4, 23.5, '10,00' + NNBSP + '€', { 'font-size': 9.5, 'font-weight': 600, fill: C.muted });
+S('path', { d: 'M3 20.2 H40', stroke: C.muted, 'stroke-width': 1.3 }, gFront);
+txt(gFront, -48, 46, 'Retrait 19' + NNBSP + 'h 30 – 20' + NNBSP + 'h', { 'font-size': 8.5, 'font-weight': 550, fill: C.muted });
+const btnClip = S('clipPath', { id: 'btnClip' }, defs);
+S('rect', { x: -56, y: 80, width: 112, height: 38, rx: 19 }, btnClip);
+const gBtn = S('g', {}, gFront);
+const btnBg = S('rect', { x: -56, y: 80, width: 112, height: 38, rx: 19, fill: C.orange }, gBtn);
+const btnA = txt(gBtn, 0, 104, 'Publier', { 'font-size': 14, 'font-weight': 760, fill: C.white, 'text-anchor': 'middle' });
+const btnB = S('g', {}, gBtn);
+txt(btnB, -8, 104, 'En ligne', { 'font-size': 14, 'font-weight': 760, fill: C.white, 'text-anchor': 'middle' });
+const btnCheck = S('path', { d: 'M24 99 l5 5 l9 -10', fill: 'none', stroke: C.white, 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, btnB);
+const ripple = S('circle', { cx: 22, cy: 99, r: 0, fill: C.white, 'clip-path': 'url(#btnClip)' }, gBtn);
+S('rect', { x: -24, y: 126, width: 48, height: 4.5, rx: 2.25, fill: C.ink, opacity: 0.85 }, gFront);
+const handR = S('circle', { cx: 0, cy: 0, r: 30, fill: C.skin }, arms[1].g);
+const thumb = S('path', { fill: 'none', stroke: C.skin, 'stroke-width': 25, 'stroke-linecap': 'round' }, arms[1].g);
+const nail = S('ellipse', { rx: 6.5, ry: 5, fill: '#FBD3BC' }, arms[1].g);
+
+/* =========================================================================
+   Le sac mascotte : corps détouré (assets/sac-corps.png) + jambes animées
+   ========================================================================= */
+const MS = { s: 0.9, ox: 183, oy: 380, iw: 338, ih: 516, a: 60, b: 60, lw: 23, foot: 28 };
+const mShadow = S('ellipse', { rx: 92, ry: 10, fill: C.navy, opacity: 0 }, L.onCounter);
+const gM = S('g', {}, L.mBehind);
+const gMs = S('g', {}, gM);
+const legs = [0, 1].map(() => S('path', { fill: 'none', stroke: C.navy, 'stroke-width': MS.lw, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, gMs));
+S('image', { href: '../assets/sac-corps.png', x: -MS.ox, y: -MS.oy, width: MS.iw, height: MS.ih }, gMs);
+const HIPS = [[-50, -6], [44, -2]];
+const GROUND = CT.top + 4;
+const Y_REST = GROUND - (104 + MS.lw / 2) * MS.s;
+
+/* ---------- effets dessinés : soupir, « ! », étincelles, cœur, traits de vitesse, poussière ---------- */
+const FX = L.fx;
+const sighPuffs = [0, 1, 2].map(() => S('circle', { fill: C.white }, FX));
+const bang = [0, 1, 2].map(() => S('path', { fill: 'none', stroke: C.orange, 'stroke-width': 10, 'stroke-linecap': 'round' }, FX));
+const STAR = 'M0 -1 L0.26 -0.26 L1 0 L0.26 0.26 L0 1 L-0.26 0.26 L-1 0 L-0.26 -0.26 Z';
+const sparks = [[-112, -128, 26, C.orange], [104, -156, 20, '#FFC24A'], [118, 52, 24, C.orange], [-110, 64, 18, '#FFC24A'], [0, -196, 16, C.orange]]
+  .map(([x, y, s, c]) => ({ e: S('path', { d: STAR, fill: c }, FX), x, y, s }));
+const heart = S('path', { d: 'M0 8 C-26 -8 -22 -30 -6 -28 C0 -27 0 -22 0 -20 C0 -22 0 -27 6 -28 C22 -30 26 -8 0 8 Z', fill: '#FF5C4A' }, FX);
+const speed = [0, 1, 2].map(() => S('path', { fill: 'none', stroke: C.navy, 'stroke-width': 8, 'stroke-linecap': 'round' }, FX));
+const dust = Array.from({ length: 10 }, () => S('circle', { fill: C.cream }, FX));
+
+/* =========================================================================
+   Texte : phrases courtes, en « tu », mot à mot sur la musique
+   ========================================================================= */
+const hud = document.getElementById('hud');
+function div(cls, html, style) { const d = document.createElement('div'); d.className = cls; if (html) d.innerHTML = html; if (style) d.style.cssText = style; hud.appendChild(d); return d; }
+const pill = div('pill', '<svg width="34" height="34" viewBox="0 0 34 34"><circle cx="17" cy="17" r="14" fill="none" stroke="#FFF1E0" stroke-width="4"/><path d="M17 9 V17 L22.5 20.5" fill="none" stroke="#FF6A1F" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>19' + NNBSP + 'h</span>', 'left:0;top:180px');
+const BLOCKS = [
+  { tout: 1.84, lines: [[['Il', -0.6], ['te', -0.6], ['reste', -0.6]], [['des', 0.30], ['<span class="hi">croissants</span>' + NNBSP + '?', 0.40]]], top: 282 },
+  { tout: 3.84, lines: [[['Mets-les', 2.10]], [['en', 2.30], ['<span class="hi">ligne.</span>', 2.40]]], top: 282 },
+  { tout: 99, lines: [[['Ton', 4.08], ['voisin', 4.16]], [['les', 4.40], ['sauve', 4.48], ['à', 4.56], ['<span class="stk">' + MINUS + '60' + NNBSP + '%</span>', 4.98]]], top: 282, size: 92 },
+];
+const words = [];
+BLOCKS.forEach((b, bi) => b.lines.forEach((ln, li) => {
+  const d = div('ln', '', 'top:' + (b.top + li * 104) + 'px' + (b.size ? ';font-size:' + b.size + 'px' : ''));
+  ln.forEach(([html, tin], wi) => {
+    const s = document.createElement('span'); s.className = 'w'; s.innerHTML = html; d.appendChild(s);
+    if (wi < ln.length - 1) d.appendChild(document.createTextNode(' '));
+    const nb = words.filter(w => w.bi === bi).length;
+    words.push({ e: s, k: vis(tin, b.tout + 0.025 * nb, html.includes('stk') ? spring(0.4, 0.5) : SP.pop, SP.out), stk: html.includes('stk'), tin, bi });
+  });
+}));
+// trait à main levée sous « croissants »
+const squig = document.createElementNS(NS, 'svg');
+squig.setAttribute('width', '10'); squig.setAttribute('height', '10'); squig.style.cssText = 'position:absolute;left:0;top:0';
+hud.appendChild(squig);
+const squigP = S('path', { fill: 'none', stroke: C.orange, 'stroke-width': 10, 'stroke-linecap': 'round' }, squig);
+const logo = div('logo', '<svg width="72" height="72" viewBox="0 0 256 256" fill="#FFF1E0"><path fill-rule="evenodd" d="M60 36 H132 L111.22 72 H100 A12 12 0 0 0 88 84 V172 A12 12 0 0 0 100 184 H108.78 L88 220 H60 A16 16 0 0 1 44 204 V52 A16 16 0 0 1 60 36 Z M151.57 38.11 A92 92 0 0 1 132 220 H108.78 L129.57 184 H132 A52 56 0 0 0 132 72 H132 Z"/></svg><span>dealmarket</span>', 'top:1632px');
+
+/* =========================================================================
+   Partition (temps en secondes, un temps = 0,5 s)
+   0–2   il reste des croissants : regard au panier, soupir, haussement d'épaules
+   2–4   idée ! elle retourne son téléphone, le montre, tap du pouce sur « Publier »
+   4–6   le sac surgit du comptoir, les croissants sautent dedans, il file
+   ========================================================================= */
+const T_TAP = 3.0, T_POP = 4.0, T_LAND = 4.36, T_HOP = 5.22, T_RUN = 5.56;
+const CR_LAUNCH = [4.50, 4.625, 4.75, 4.875], CR_FLY = 0.42;
+const CR_REST = [[150, 1240, -14, 0.98], [226, 1226, 5, 1.04], [282, 1242, 15, 0.98], [220, 1256, -4, 0.94]];
+const CR_ORDER = [1, 0, 2, 3];
+
+const CAM0 = { x: 528, y: 906, lz: Math.log(1.12) };
+const cam = poses(CAM0, [
+  [2.34, SP.cam, { x: 466, y: 930, lz: Math.log(1.9) }],
+  [3.46, SP.cam, CAM0],
+], SP.cam);
+
+const bk = poses({ dy: 0, shrug: 0, tilt: -5, gx: -0.62, gy: 0.8, brow: -0.15, worry: 0.55, mw: 15, mc: -4, mo: 0, happy: 0, lid: 0 }, [
+  [0.92, SP.face, { mo: 7, mw: 10, mc: 0, brow: -0.35, lid: 0.62 }],                 // pfff…
+  [0.96, SP.body, { shrug: 14 }], [1.2, SP.soft, { shrug: -7 }],
+  [1.34, SP.face, { mo: 0, mw: 15, mc: -5, lid: 0 }],
+  [1.42, SP.look, { gx: 0, gy: 0 }],                                                     // … puis vers toi
+  [1.46, SP.body, { shrug: 26 }], [1.46, SP.soft, { tilt: 9 }], [1.46, SP.face, { brow: 0.55, worry: 1, mw: 18, mc: -3 }],
+  [1.9, SP.soft, { shrug: 0 }],
+  [1.98, SP.face, { brow: 1.2, worry: 0, mo: 14, mw: 12, mc: 0 }], [1.98, SP.soft, { tilt: 0 }],   // idée !
+  [1.98, spring(0.09, 1), { dy: -30 }], [2.08, SP.body, { dy: 0 }],
+  [2.36, SP.face, { mo: 0, mw: 27, mc: 10, brow: 0.4 }], [2.4, SP.look, { gx: 0.15, gy: -0.05 }], [2.5, SP.soft, { tilt: -7 }],
+  [2.84, SP.look, { gx: 0.8, gy: 0.4 }],                                                  // coup d'œil à l'écran
+  [3.12, SP.look, { gx: 0.05, gy: 0 }], [3.1, SP.face, { mo: 16, mw: 31, mc: 13, brow: 0.65, happy: 1 }],
+  [3.56, SP.face, { mo: 5, mw: 27, mc: 11, happy: 0, brow: 0.35 }], [3.7, SP.soft, { tilt: 0 }],
+  [4.04, SP.look, { gx: 0.85, gy: 0.3 }], [4.04, SP.face, { brow: 1.05, mo: 18, mw: 16, mc: 3 }], [4.04, SP.soft, { tilt: 7 }],   // le sac !
+  [4.46, SP.look, { gx: -0.7, gy: 0.55 }], [4.58, SP.look, { gx: -0.35, gy: -0.75 }], [4.7, SP.look, { gx: 0.3, gy: -0.85 }],   // le premier croissant passe au-dessus d'elle
+  [4.98, SP.look, { gx: 0.85, gy: 0.15 }],
+  [4.6, SP.face, { mo: 12, mw: 26, mc: 10, brow: 0.7 }],
+  [5.44, SP.look, { gx: 0, gy: 0 }], [5.44, SP.face, { happy: 1, mo: 15, mw: 32, mc: 13, brow: 0.55 }], [5.44, SP.soft, { tilt: -5 }],
+], SP.face);
+const BLINKS = [0.6, 2.66, 4.24, 6.2];
+function blink(t) { let b = 0; for (const b0 of BLINKS) { const u = (t - b0) / 0.15; if (u > 0 && u < 1) b = Math.max(b, Math.sin(Math.PI * u)); } return b; }
+
+const hL = poses({ x: 404, y: 1322, open: 0, rot: 0 }, [
+  [1.42, SP.arm, { x: 244, y: 1184, open: 1, rot: -22 }],
+  [1.94, SP.arm, { x: 396, y: 1318, open: 0, rot: 0 }],
+  [5.32, SP.arm, { x: 262, y: 902, open: 1, rot: -8 }],
+], SP.arm);
+const hR = poses({ x: 594, y: 1240, rot: -8 }, [
+  [1.42, SP.arm, { x: 646, y: 1192, rot: 4 }],
+  [1.94, SP.arm, { x: 604, y: 1228, rot: -6 }],
+  [2.10, SP.arm, { x: 702, y: 1112, rot: 5 }],
+  [3.56, SP.arm, { x: 612, y: 1252, rot: -4 }],
+], SP.arm);
+const flipK = track([[2.12, 1, spring(0.32, 0.78)]], 0);
+const tipK = track([[2.84, 1, spring(0.1, 1)], [3.03, 0, SP.snap]], 0);
+const lift = track([[2.7, 1, spring(0.12, 1)], [2.86, 0, spring(0.07, 1)]], 0);
+const btnPress = track([[2.98, 1, SP.fast], [3.06, 0, SP.snap]], 0);
+const btnOn = track([[3.08, 1, spring(0.14, 1)]], 0);
+const wiggle = track([[3.08, 1, null], [3.09, 0, SP.wob]], 0);
+
+/* ---------- sac : trajectoire par morceaux ---------- */
+const JUMP = (() => {      // surgit de derrière le comptoir : parabole, sommet 130 px au-dessus de la pose
+  const y0 = 1760, ya = Y_REST - 130, dur = T_LAND - T_POP;
+  const tf = dur / (1 + Math.sqrt((y0 - ya) / (Y_REST - ya))), ta = dur - tf, g = 2 * (Y_REST - ya) / (tf * tf);
+  return { y0, ya, ta, g };
+})();
+const squashKeys = [[T_LAND, -0.24, null], [T_LAND + 0.001, 0, SP.wob]];
+CR_LAUNCH.forEach(t0 => { squashKeys.push([t0 + CR_FLY, -0.09, null], [t0 + CR_FLY + 0.001, 0, SP.wob]); });
+squashKeys.push([T_HOP - 0.06, -0.14, spring(0.06, 1)], [T_HOP, 0.1, null], [T_HOP + 0.001, 0, SP.wob]);
+squashKeys.push([T_HOP + 0.3, -0.16, null], [T_HOP + 0.301, 0, SP.wob]);
+const squash = track(squashKeys, 0);
+const lean = track([[T_POP, -10, null], [T_POP + 0.02, 0, SP.soft], [T_RUN - 0.08, -6, SP.fast], [T_RUN + 0.02, 11, SP.snap]], 0);
+const M_X = 852;
+function runX(t) { const u = Math.max(0, t - T_RUN); return M_X + 280 * u + 1750 * u * u; }
+const RUN_HZ = 2.6;
+function mascotState(t) {
+  const st = { vis: t >= T_POP, X: M_X, Y: Y_REST, r: lean(t), sx: 1, sy: 1, mode: 'ground', air: 0 };
+  if (!st.vis) return st;
+  if (t < T_LAND) {
+    const ta = t - T_POP - JUMP.ta;
+    st.Y = JUMP.ya + 0.5 * JUMP.g * ta * ta;
+    const v = Math.abs(JUMP.g * ta);
+    const k = clamp(v / 5200, 0, 0.32);
+    st.sy = 1 + k; st.sx = 1 - 0.45 * k; st.mode = 'air';
+    st.air = clamp((Y_REST - st.Y) / 130, 0, 1);
+    return st;
+  }
+  const hopT = t - T_HOP;
+  if (hopT > 0 && hopT < 0.3) {          // petit saut de joie
+    const u = hopT / 0.3; st.Y = Y_REST - 300 * u * (1 - u) * (1 - 0.0); st.mode = 'air'; st.air = 4 * u * (1 - u);
+  }
+  const q = squash(t);
+  st.sy *= 1 + q; st.sx *= 1 - 0.6 * q;
+  if (st.mode === 'ground') st.Y += -q * 46;
+  if (t > T_RUN) { st.X = runX(t); st.mode = 'run'; st.Y = Y_REST - 10 * Math.abs(Math.sin(TAU * RUN_HZ * (t - T_RUN))); }
+  return st;
+}
+
+/* ---------- croissants : du panier au sac, par-dessus la tête de la boulangère ----------
+   Hauteur balistique (gravité constante) avec un sommet entre le chignon et le texte ; le
+   glissement vers le sac ne commence qu'une fois le croissant au-dessus de l'épaule et finit
+   à la verticale du sac : chaque croissant jaillit du panier, passe au-dessus de sa tête et
+   plonge dans le sac. */
+const CR_APEX = [600, 608, 604, 606], CR_SLIDE = 0.16;   // sommet (par ordre de départ), début du glissement
+function croissantState(i, t) {
+  const [x0, y0, r0, s0] = CR_REST[i];
+  const ord = CR_ORDER.indexOf(i), t0 = CR_LAUNCH[ord];
+  const u = (t - t0) / CR_FLY;
+  if (u <= 0) {
+    const pre = ss(t0 - 0.12, t0 - 0.02, t) * (1 - ss(t0 - 0.02, t0, t));   // petite impulsion avant le saut
+    return { layer: 'in', x: x0, y: y0 + 6 * pre, r: r0, sx: s0 * (1 + 0.12 * pre), sy: s0 * (1 - 0.16 * pre) };
+  }
+  if (u >= 1) return { layer: 'none' };
+  const m = mascotState(t0 + CR_FLY);
+  const x1 = m.X + 4, y1 = Y_REST - 176;                             // un peu sous le bord du sac : il disparaît dedans
+  const H = y0 - CR_APEX[ord], D = y0 - y1;                          // montée jusqu'au sommet, dénivelé total
+  const g = (Math.sqrt(2 * H) + Math.sqrt(2 * (H - D))) ** 2, v = Math.sqrt(2 * g * H);
+  const x = lerp(x0, x1, ss(CR_SLIDE, 1, u)), y = y0 - v * u + 0.5 * g * u * u;
+  const sc = s0 * lerp(1, 0.78, u);
+  return { layer: u < 0.1 ? 'in' : u < 0.8 ? 'front' : 'back', x, y, r: r0 + 360 * u * (ord % 2 ? -1 : 1), sx: sc, sy: sc };
+}
+const crUses = CR_REST.map(() => ({
+  in: S('use', { href: '#crois' }, L.basketIn), front: S('use', { href: '#crois' }, L.crFront), back: S('use', { href: '#crois' }, L.crBack),
+}));
+
+/* =========================================================================
+   seek(t)
+   ========================================================================= */
+function ik(sx, sy, hx, hy, a, b, outward) {    // deux segments ; coude du côté « outward » (−1 gauche, +1 droite, 0 bas)
+  let dx = hx - sx, dy = hy - sy, d = Math.hypot(dx, dy);
+  const dm = a + b - 0.5;
+  if (d > dm) { hx = sx + dx / d * dm; hy = sy + dy / d * dm; dx = hx - sx; dy = hy - sy; d = dm; }
+  const ca = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1), base = Math.atan2(dy, dx), off = Math.acos(ca);
+  const e1 = [sx + a * Math.cos(base + off), sy + a * Math.sin(base + off)];
+  const e2 = [sx + a * Math.cos(base - off), sy + a * Math.sin(base - off)];
+  const pick = outward < 0 ? (e1[0] < e2[0] ? e1 : e2) : outward > 0 ? (e1[0] > e2[0] ? e1 : e2) : (e1[1] > e2[1] ? e1 : e2);
+  return { ex: pick[0], ey: pick[1], hx, hy };
+}
+function rot(x, y, deg) { const c = Math.cos(rad(deg)), s = Math.sin(rad(deg)); return [x * c - y * s, x * s + y * c]; }
+function drawArm(arm, sx, sy, hx, hy, outward) {
+  const k = ik(sx, sy, hx, hy, 152, 152, outward);
+  const cx = 2 * k.ex - (sx + k.hx) / 2, cy = 2 * k.ey - (sy + k.hy) / 2;
+  const d = `M${r2(sx)} ${r2(sy)} Q${r2(cx)} ${r2(cy)} ${r2(k.hx)} ${r2(k.hy)}`;
+  for (const p of [arm.skin, arm.sleeve, arm.cuff]) p.setAttribute('d', d);
+  const len = arm.skin.getTotalLength();
+  // la peau commence sous la manche (un tiret de longueur nulle à bout rond ferait un point à l'épaule)
+  arm.skin.setAttribute('stroke-dasharray', `${r2(len)} 3000`);
+  arm.skin.setAttribute('stroke-dashoffset', r2(-len * 0.3));
+  arm.sleeve.setAttribute('stroke-dasharray', `${r2(len * 0.4)} 3000`);
+  arm.cuff.setAttribute('stroke-dasharray', `0 ${r2(len * 0.34)} ${r2(len * 0.07)} 3000`);
+  return k;
+}
+function mouthPath(w, c, o) {
+  return `M${r2(-w)} ${r2(-c)} Q0 ${r2(c)} ${r2(w)} ${r2(-c)} Q0 ${r2(c + 2 * o)} ${r2(-w)} ${r2(-c)} Z`;
+}
+
+function seek(t) {
+  /* caméra */
+  const z = Math.exp(cam.lz(t));
+  T(gCam, `translate(540 960) scale(${r4(z)}) translate(${r2(-cam.x(t))} ${r2(-cam.y(t))})`);
+
+  /* oiseaux dans la fenêtre, plante qui ondule */
+  birds.forEach((b, i) => {
+    const x = 640 + 46 * t + i * 64, y = 660 + i * 28 + 8 * Math.sin(t * 1.7 + i), f = Math.sin(TAU * (3.4 + i * 0.6) * t + i);
+    A(b, { d: `M${r2(x - 13)} ${r2(y - 4 * f)} Q${r2(x - 6)} ${r2(y - 9 * f - 3)} ${r2(x)} ${r2(y)} Q${r2(x + 6)} ${r2(y - 9 * f - 3)} ${r2(x + 13)} ${r2(y - 4 * f)}` });
+  });
+  leaves.forEach((lf, i) => {
+    const base = [[-34, -62, -38], [0, -78, -6], [30, -60, 30], [-14, -44, -64], [18, -42, 62]][i];
+    const sway = 3.5 * Math.sin(TAU * 0.5 * t + i * 1.3);
+    T(lf, `translate(${PL.x + base[0] * 0.2} ${PL.y - 50}) rotate(${r2(base[2] + sway)}) scale(${i < 3 ? 1 : 0.8})`);
+  });
+
+  /* boulangère */
+  const g = groove(t), br = Math.sin(TAU * t / 2.4);
+  const dy = bk.dy(t) + 2.5 * g, shrug = bk.shrug(t) + 2 * br;
+  const bx = BK.x, by = BK.y + dy;
+  const sy = 1 + (shrug + 2) / 440;
+  T(gTorso, `translate(${bx} ${by + 430}) scale(1 ${r4(sy)}) translate(0 -430)`);
+  T(neck, `translate(${bx} ${by - shrug * 0.5})`);
+  const tilt = bk.tilt(t), nod = 3.5 * g + 6 * Math.max(0, bk.gy(t)) - shrug * 0.35;
+  T(gHead, `translate(${bx} ${r2(by - 114 + nod)}) rotate(${r2(tilt)}) translate(0 0)`);
+  const gx = bk.gx(t), gy = bk.gy(t);
+  T(gFace, `translate(${r2(gx * 6)} ${r2(gy * 5)})`);
+  const bl = Math.max(blink(t), bk.lid(t)), hpr = bk.happy(t), hp = clamp(hpr, 0, 1);
+  const closing = clamp(hpr * 2, 0, 1), arc = clamp((hpr - 0.5) * 2, 0, 1.3);
+  eyes.forEach(ey => {
+    T(ey.g, `translate(${r2(ey.sx * 35 + gx * 7)} ${r2(4 + gy * 6)})`);
+    const ry = 12.5 * (1 - bl) * (1 - closing);
+    A(ey.e, { ry: Math.max(1.4, ry), opacity: hpr < 0.5 ? 1 : 0 });
+    A(ey.h, { opacity: hpr < 0.5 && ry > 6 ? 1 : 0, cx: 3.2 + gx * 1.5, cy: -4.5 });
+    A(ey.hp, { opacity: hpr >= 0.5 ? 1 : 0, transform: `scale(1 ${r4(Math.max(0.05, arc))})` });
+  });
+  const brow = bk.brow(t), worry = bk.worry(t);
+  brows.forEach((b, i) => {
+    const sx = i ? 1 : -1;
+    T(b, `translate(${r2(sx * 36)} ${r2(-32 - 11 * brow + (hp > 0.5 ? -2 : 0))}) rotate(${r2(sx * 17 * worry)})`);
+  });
+  const mw = bk.mw(t), mc = bk.mc(t), mo = Math.max(0, bk.mo(t));
+  const mp = mouthPath(mw, mc, mo);
+  T(mouth, 'translate(0 56)'); A(mouth, { d: mp });
+  T(mouthClipPath, 'translate(0 56)'); A(mouthClipPath, { d: mp });
+  A(tongue, { cx: 0, cy: 56 + mc + 2 * mo - 5, rx: mw * 0.55, ry: Math.max(0.1, mo * 0.55), opacity: mo > 3 ? 1 : 0 });
+  cheeks.forEach((c, i) => A(c, { cy: 34 - 3 * clamp(mc / 12, 0, 1), rx: 18 + 3 * hp, opacity: 0.5 + 0.2 * clamp(mc / 12, 0, 1) }));
+
+  const shY = by + 58 - shrug;
+  // main gauche : tapote le comptoir en attendant, puis coucou
+  let lx = hL.x(t), ly = hL.y(t);
+  if (t < 0.95) ly -= 7 * groove(t + 0.25) * ss(0.1, 0.3, t);
+  const wave = ss(5.45, 5.6, t);
+  lx += 26 * Math.sin(TAU * 3 * (t - 5.45)) * wave;
+  drawArm(arms[0], bx - 116, shY, lx, ly, -1);
+  T(handLg, `translate(${r2(lx)} ${r2(ly)}) rotate(${r2(hL.rot(t) + 14 * Math.sin(TAU * 3 * (t - 5.45)) * wave)})`);
+  A(fingersL, { opacity: clamp(hL.open(t), 0, 1) });
+  // main droite + téléphone
+  const rx = hR.x(t), ry = hR.y(t), ra = hR.rot(t);
+  drawArm(arms[1], bx + 116, shY, rx, ry, 1);
+  const fk = flipK(t), fx = Math.abs(Math.cos(Math.PI * clamp(fk, 0, 1))), front = fk > 0.5;
+  const [pdx, pdy] = rot(-50, -116, ra);
+  const pcx = rx + pdx, pcy = ry + pdy;
+  const wig = wiggle(t);
+  T(gPhone, `translate(${r2(pcx)} ${r2(pcy)}) rotate(${r2(ra + 10 * Math.sin(Math.PI * clamp(fk, 0, 1)) + 4 * wig)}) scale(${r4(Math.max(0.02, fx))} 1)`);
+  gBack.style.display = front ? 'none' : ''; gFront.style.display = front ? '' : 'none';
+  T(handR, `translate(${r2(rx)} ${r2(ry)})`);
+  // bouton : appui, onde, bascule « Publier » → « En ligne »
+  const bp = btnPress(t), on = clamp(btnOn(t), 0, 1);
+  T(gBtn, `translate(0 99) scale(${r4(1 - 0.06 * bp)}) translate(0 -99)`);
+  A(btnBg, { fill: on > 0.5 ? C.navy : C.orange });
+  A(btnA, { opacity: 1 - on }); A(btnB, { opacity: on });
+  T(btnB, `translate(0 ${r2((1 - on) * 6)})`);
+  const ru = clamp((t - T_TAP) / 0.45, 0, 1);
+  A(ripple, { r: 8 + 90 * Math.sqrt(ru), opacity: ru > 0 && ru < 1 ? 0.45 * (1 - ru) : 0 });
+  // pouce (seulement côté écran)
+  const tk = clamp(tipK(t), 0, 1.1);
+  const [b1x, b1y] = rot(-6, -18, ra);
+  const base = [rx + b1x, ry + b1y];
+  const [rtx, rty] = rot(-8, -46 - 8 * lift(t), ra);
+  const [btx, bty] = rot(22 * fx, 99, ra);
+  const tip = [lerp(rx + rtx, pcx + btx, tk), lerp(ry + rty, pcy + bty, tk)];
+  thumb.style.display = front ? '' : 'none'; nail.style.display = front ? '' : 'none';
+  A(thumb, { d: `M${r2(base[0])} ${r2(base[1])} L${r2(tip[0])} ${r2(tip[1])}`, 'stroke-width': 25 + 5 * lift(t) - 2 * clamp(tk, 0, 1) });
+  const ta = Math.atan2(tip[1] - base[1], tip[0] - base[0]) * 180 / Math.PI;
+  T(nail, `translate(${r2(tip[0])} ${r2(tip[1])}) rotate(${r2(ta)}) translate(-3 0)`);
+
+  /* sac */
+  const m = mascotState(t);
+  gM.style.display = m.vis ? '' : 'none';
+  if (m.vis) {
+    const parent = m.Y + 120 * MS.s < CT.top - 4 || t > T_LAND ? L.mFront : L.mBehind;
+    if (gM.parentNode !== parent) parent.appendChild(gM);
+    T(gM, `translate(${r2(m.X)} ${r2(m.Y)}) rotate(${r2(m.r)}) scale(${r4(m.sx * MS.s)} ${r4(m.sy * MS.s)})`);
+    // jambes : au sol, pieds posés (repère monde → repère du sac) ; en l'air, repliées ; en course, cycle
+    const inv = (wx, wy) => { const [lx2, ly2] = rot(wx - m.X, wy - m.Y, -m.r); return [lx2 / (m.sx * MS.s), ly2 / (m.sy * MS.s)]; };
+    legs.forEach((lg, i) => {
+      const [hx, hy] = HIPS[i];
+      let fx2, fy2;
+      if (m.mode === 'ground') {
+        [fx2, fy2] = inv(m.X + (i ? 50 : -46) * MS.s, GROUND - MS.lw / 2 * MS.s);
+      } else if (m.mode === 'air') {
+        const tuck = 1 - m.air * 0.55;
+        fx2 = hx + (i ? 10 : -6); fy2 = hy + 104 * tuck + (i ? 4 : 0);
+      } else {
+        const th = TAU * RUN_HZ * (t - T_RUN) + i * Math.PI;
+        fx2 = hx - 34 * Math.cos(th); fy2 = hy + 104 - 40 * Math.max(0, Math.sin(th));
+      }
+      const k = ik(hx, hy, fx2, fy2, MS.a, MS.b, 1);
+      const [ftx, fty] = [k.hx + MS.foot, k.hy - 4];
+      A(lg, { d: `M${r2(hx)} ${r2(hy)} L${r2(k.ex)} ${r2(k.ey)} L${r2(k.hx)} ${r2(k.hy)} L${r2(ftx)} ${r2(fty)}` });
+    });
+    const hgt = clamp((Y_REST - m.Y) / 260, 0, 1);
+    A(mShadow, { cx: m.X + 6, cy: GROUND + 2, rx: 88 * (1 - 0.45 * hgt), ry: 9 * (1 - 0.4 * hgt), opacity: t > T_LAND - 0.12 || m.Y < CT.top - 140 ? 0.16 * (1 - 0.6 * hgt) : 0 });
+  } else A(mShadow, { opacity: 0 });
+
+  /* croissants */
+  CR_REST.forEach((_, i) => {
+    const c = croissantState(i, t), u = crUses[i];
+    for (const k of ['in', 'front', 'back']) {
+      const on2 = c.layer === k;
+      u[k].style.display = on2 ? '' : 'none';
+      if (on2) T(u[k], `translate(${r2(c.x)} ${r2(c.y)}) rotate(${r2(c.r)}) scale(${r4(c.sx)} ${r4(c.sy)})`);
+    }
+  });
+
+  /* effets */
+  const hx0 = bx + gx * 6, hy0 = by - 114 + nod;
+  sighPuffs.forEach((p, i) => {
+    const u = clamp((t - 0.98 - i * 0.07) / 0.55, 0, 1);
+    A(p, { cx: hx0 - 44 - 130 * Math.sqrt(u) - i * 16, cy: hy0 + 66 + 16 * u - i * 10, r: (8 + 16 * Math.sqrt(u)) * (1 - 0.18 * i), opacity: u > 0 && u < 1 ? 0.95 * (1 - u * u) : 0 });
+  });
+  bang.forEach((b, i) => {
+    const a = rad(-66 + i * 30), u = clamp((t - 2.0) / 0.12, 0, 1), o = 1 - ss(2.36, 2.56, t);
+    const r0 = 134, r1 = 134 + 46 * u;
+    const cx0 = bx + 6, cy0 = hy0 - 6;
+    A(b, { d: `M${r2(cx0 + r0 * Math.cos(a))} ${r2(cy0 + r0 * Math.sin(a))} L${r2(cx0 + r1 * Math.cos(a))} ${r2(cy0 + r1 * Math.sin(a))}`, opacity: t > 2.0 ? o : 0 });
+  });
+  sparks.forEach((s, i) => {
+    const t0 = 3.1 + i * 0.045, u = t - t0;
+    const k = u > 0 ? clamp(step(u, SP.pop) - step(u - 0.34, SP.out), 0, 1.3) : 0;
+    T(s.e, `translate(${r2(pcx + s.x)} ${r2(pcy + s.y)}) rotate(${r2(40 * u * 2)}) scale(${r4(Math.max(0.001, s.s * k))})`);
+    A(s.e, { opacity: k > 0.01 ? 1 : 0 });
+  });
+  {
+    const u = t - 5.08, k = u > 0 ? clamp(step(u, SP.pop) - step(u - 0.42, SP.out), 0, 1.3) : 0;
+    const mm = mascotState(Math.min(t, T_RUN));
+    T(heart, `translate(${r2(mm.X + 40)} ${r2(Y_REST - 390 - 70 * clamp(u, 0, 1))}) rotate(${r2(-8 + 10 * Math.sin(u * 9))}) scale(${r4(Math.max(0.001, 1.7 * k))})`);
+    A(heart, { opacity: k > 0.01 ? 1 : 0 });
+  }
+  speed.forEach((s, i) => {
+    const on2 = ss(T_RUN + 0.02, T_RUN + 0.1, t);
+    const X = runX(t), yy = Y_REST - 190 + i * 70;
+    const len = (46 + 30 * (i % 2)) * on2, x0 = X - 150 - (i % 2) * 18;
+    A(s, { d: `M${r2(x0)} ${r2(yy)} H${r2(x0 - len)}`, opacity: t > T_RUN ? on2 : 0 });
+  });
+  const puffs = [[T_LAND, M_X - 84, 1.1], [T_LAND, M_X + 84, 1.1], [T_HOP + 0.3, M_X - 70, 0.9], [T_HOP + 0.3, M_X + 74, 0.9]];
+  for (let k = 0; k < 6; k++) { const tc = T_RUN + (k + 0.5) / (2 * RUN_HZ); puffs.push([tc, runX(tc) - 30, 0.7]); }
+  dust.forEach((d, i) => {
+    const p = puffs[i]; if (!p) { A(d, { opacity: 0 }); return; }
+    const u = clamp((t - p[0]) / 0.42, 0, 1), dir = p[1] < M_X ? -1 : 1;
+    A(d, { cx: p[1] + dir * 34 * Math.sqrt(u), cy: GROUND - 10 - 14 * u, r: p[2] * (9 + 20 * Math.sqrt(u)), opacity: u > 0 && u < 1 ? 0.95 * (1 - u * u) : 0 });
+  });
+
+  /* texte */
+  words.forEach(w => {
+    const k = w.k(t), kc = clamp(k, 0, 1.25);
+    const out = t > 1.8 && k < 1 && t > w.tin + 0.4;
+    w.e.style.opacity = clamp(k, 0, 1).toFixed(3);
+    w.e.style.transform = out
+      ? `translateY(${r2(-46 * (1 - clamp(k, 0, 1)))}px) scale(${r4(0.9 + 0.1 * clamp(k, 0, 1))})`
+      : w.stk ? `translateY(${r2(40 * (1 - kc))}px) rotate(${r2(-5 * kc + 12 * (1 - kc))}deg) scale(${r4(0.5 + 0.5 * kc)})`
+              : `translateY(${r2(52 * (1 - kc))}px) scale(${r4(0.72 + 0.28 * kc)})`;
+    w.e.style.filter = k < 0.98 && k > 0 ? `blur(${r2(6 * (1 - clamp(k, 0, 1)))}px)` : 'none';
+  });
+  // trait sous « croissants » : il se dessine une fois le mot posé
+  {
+    const wd = words[4].e, hi = wd.querySelector('.hi');
+    const x0 = wd.offsetLeft + hi.offsetLeft, wdt = hi.offsetWidth, y0 = wd.parentNode.offsetTop + 104;
+    const u = ss(0.62, 0.92, t), o = clamp(words[4].k(t), 0, 1);
+    squig.style.left = x0 + 'px'; squig.style.top = y0 + 'px';
+    const n = 5, dpath = ['M4 10'];
+    for (let j = 1; j <= n; j++) dpath.push(`Q${r2((j - 0.5) / n * wdt)} ${j % 2 ? -2 : 22} ${r2(j / n * wdt - (j === n ? 4 : 0))} 10`);
+    A(squigP, { d: dpath.join(' ') });
+    const L2 = squigP.getTotalLength();
+    A(squigP, { 'stroke-dasharray': `${r2(L2)} ${r2(L2 + 10)}`, 'stroke-dashoffset': r2(L2 * (1 - u)), opacity: o });
+  }
+  const pk = vis(-0.6, 1.9)(t);
+  pill.style.opacity = clamp(pk, 0, 1).toFixed(3);
+  pill.style.left = (540 - pill.offsetWidth / 2) + 'px';
+  pill.style.transform = `translateY(${r2(24 * (1 - clamp(pk, 0, 1.2)))}px) scale(${r4(0.8 + 0.2 * clamp(pk, 0, 1.2))})`;
+  const lk = vis(5.5, 99, spring(0.4, 0.6))(t);
+  logo.style.opacity = clamp(lk, 0, 1).toFixed(3);
+  logo.style.transform = `translateY(${r2(30 * (1 - clamp(lk, 0, 1.2)))}px) scale(${r4(0.86 + 0.14 * clamp(lk, 0, 1.2))})`;
+}
+
+/* ---------- sons : un événement par geste ---------- */
+function soundEvents() {
+  const ev = [];
+  // position à l'écran (caméra comprise), ramenée à −1…1 puis adoucie pour le panoramique
+  const pan = (x, t) => clamp(((x - cam.x(t)) * Math.exp(cam.lz(t)) + 540 - 540) / 540, -1, 1) * 0.6;
+  words.forEach((w, i) => { if (w.tin > 0) ev.push({ t: w.tin + 0.03, k: w.stk ? 'sticker' : 'word', v: i, x: 0 }); });
+  ev.push({ t: 0.98, k: 'sigh', x: pan(380, 0.98) }, { t: 1.46, k: 'shrug', x: 0 },
+          { t: 2.0, k: 'idea', x: pan(560, 2.0) }, { t: 2.16, k: 'flip', x: pan(680, 2.16) },
+          { t: T_TAP, k: 'tap', x: pan(680, T_TAP) }, { t: 3.1, k: 'online', x: pan(680, 3.1) },
+          { t: T_POP, k: 'boing', x: pan(M_X, T_POP) }, { t: T_LAND, k: 'land', x: pan(M_X, T_LAND) });
+  CR_LAUNCH.forEach((t0, i) => ev.push({ t: t0, k: 'hop', v: i, x: pan(220, t0) }, { t: t0 + CR_FLY, k: 'catch', v: i, x: pan(M_X, t0 + CR_FLY) }));
+  ev.push({ t: 5.08, k: 'heart', x: pan(M_X, 5.08) }, { t: T_HOP, k: 'hopjoy', x: pan(M_X, T_HOP) }, { t: T_HOP + 0.3, k: 'land2', x: pan(M_X, T_HOP + 0.3) });
+  for (let k = 0; k < 3; k++) { const tc = T_RUN + (k + 0.5) / (2 * RUN_HZ); ev.push({ t: tc, k: 'step', v: k, x: pan(runX(tc), tc) }); }   // tant qu'il est à l'image
+  ev.push({ t: T_RUN + 0.02, k: 'whoosh', x: 0.5 }, { t: 5.5, k: 'logo', x: 0 }, { t: 5.9, k: 'bell', x: 0.4 });
+  return ev.sort((a, b) => a.t - b.t);
+}
+
+window.seek = seek; window.soundEvents = soundEvents; window.PERIOD = DUR;
+const imgReady = new Promise(res => { const im = new Image(); im.onload = () => im.decode().then(res, res); im.onerror = res; im.src = '../assets/sac-corps.png'; });
+window.fontsReady = Promise.all([document.fonts.load('800 100px Geist'), document.fonts.load('700 38px Geist'), document.fonts.load('600 10px Geist'), document.fonts.ready, imgReady]).then(() => true);
+
+/* ---------- lecture dans le navigateur ---------- */
+if (Q.has('render')) { window.fontsReady.then(() => seek(+Q.get('t') || 0)); }
+else {
+  const stage = document.getElementById('stage');
+  const fit = () => { const k = Math.min(innerWidth / W, innerHeight / H); stage.style.transform = `scale(${k})`; };
+  fit(); addEventListener('resize', fit);
+  let t0 = performance.now() / 1000;
+  const audio = new Audio('../export/essai-audio.m4a');
+  const frame = () => { const tt = audio.currentTime > 0 && !audio.paused ? audio.currentTime : (performance.now() / 1000 - t0) % (DUR + 0.8); seek(tt); requestAnimationFrame(frame); };
+  addEventListener('click', () => { t0 = performance.now() / 1000; audio.currentTime = 0; audio.play().catch(() => {}); });
+  window.fontsReady.then(() => requestAnimationFrame(frame));
+}
+</script>
+</body>
+</html>

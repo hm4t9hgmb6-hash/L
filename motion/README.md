@@ -88,6 +88,43 @@ Chaque temps (0,5 s) porte un événement :
 | 7 | consigne au comptoir | île compacte 29:58, le sac en pastille | l'île s'ouvre, le sac devient sa vignette | 29:56, le trajet avance |
 | 8 | notification commerçant | graphique du jour | survol « 16 h · +8,00 € » | retour au bouton « Nouvelle offre » |
 
+## Essai de style : la boulangère (`essai/`)
+
+Un essai vertical de 6,5 s pour une direction plus humaine : des personnages illustrés
+dans le style du sac mascotte. À 19 h, une boulangère regarde les croissants qui lui
+restent, a une idée et les met en ligne d'un tap du pouce. Le sac jaillit alors du
+comptoir ; les croissants sautent du panier, passent au-dessus de sa tête et plongent
+dans le sac, qui part en courant chez le voisin. Le texte tutoie et arrive mot à mot sur
+la musique.
+
+- **Visages** : le regard, les clignements, les sourcils, la bouche (largeur, courbure,
+  ouverture) et les joues suivent des ressorts. Les yeux rieurs se plissent d'abord, puis
+  l'arc apparaît ; il n'y a pas de fondu entre les deux.
+- **Bras souples** : une cinématique inverse à deux segments place le coude. Une seule
+  courbe de Bézier dessine le bras ; la manche et le poignet sont des pointillés sur ce
+  même tracé, donc ils suivent toujours le bras.
+- **Sac** : son corps vient du GIF de la mascotte. `tools/sac_rgba.py` le détoure en
+  démêlant ses trois couleurs (crème, orange, marine) et garde les plis crème. Ses jambes
+  sont dessinées dans la page (cinématique inverse, foulée calculée), si bien qu'il peut
+  jaillir, s'écraser à l'atterrissage, sauter de joie et courir à n'importe quelle vitesse.
+- **Croissants** : leur hauteur suit une vraie chute (gravité constante), avec un sommet
+  entre le chignon et le texte. Ils ne glissent vers le sac qu'une fois au-dessus de
+  l'épaule et y tombent à la verticale ; ils ne passent donc jamais devant le visage.
+- **Son** : la musique part de la mesure 22 du morceau, et le changement de phrase tombe
+  sur l'apparition du sac (4 s). Les sons de vie (soupir, tap, ressort, attrapes, pas,
+  clochette de la porte) sont synthétisés dans `tools/sfx_essai.py`. Ils sont placés dans
+  l'espace selon la caméra, sur une ambiance de rue discrète.
+
+```sh
+cd tools
+python3 -I sac_rgba.py ../assets/sac-qui-court.gif ../assets/sac-course-rgba.png ../assets/sac-corps.png
+node render.js mode=events page=essai/index.html out=../export/essai-events.json w=1080 h=1920
+python3 -I sfx_essai.py ../export/essai-events.json winter-breeze.mp3 ../export/essai-audio.wav
+ffmpeg -i ../export/essai-audio.wav -c:a aac -b:a 256k ../export/essai-audio.m4a   # pour l'aperçu
+node render.js mode=frames page=essai/index.html out=/tmp/essai fps=60 sub=16 workers=4 w=1080 h=1920
+./encode.sh /tmp/essai ../export/essai-audio.wav ../export/dealmarket-essai-boulangere-9x16.mp4
+```
+
 ## Crédits
 
 - **Musique** : « Winter Breeze », Arulo, [Mixkit](https://mixkit.co). Licence Mixkit :
@@ -97,5 +134,6 @@ Chaque temps (0,5 s) porte un événement :
 - **Police** : Geist (SIL Open Font License, voir `fonts/Geist-OFL.txt`).
 - **Icônes** : [Lucide](https://lucide.dev) (licence ISC), épaisseur de trait identique
   pour toutes.
-- **Sons d'interface** : synthétisés dans `tools/sfx.py`, sans échantillon externe.
+- **Sons d'interface et sons de vie** : synthétisés dans `tools/sfx.py` et
+  `tools/sfx_essai.py`, sans échantillon externe.
 - **Sac qui court** : animation de la marque dealmarket, fournie par son propriétaire.

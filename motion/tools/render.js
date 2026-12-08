@@ -1,5 +1,5 @@
-// Rendu de index.html avec Playwright.
-//   node render.js mode=stills times=0,0.5,1 out=DIR [w=1440 h=1440]
+// Rendu d'une page animée (index.html par défaut) avec Playwright.
+//   node render.js mode=stills times=0,0.5,1 out=DIR [w=1440 h=1440] [page=essai/index.html]
 //   node render.js mode=frames out=DIR [fps=60 sub=4 shutter=0.75 workers=4 w= h=]
 //   node render.js mode=events out=FILE.json
 // En mode frames, chaque image est rendue en `sub` sous-images réparties sur
@@ -12,7 +12,7 @@ const fs = require('fs');
 const args = Object.fromEntries(process.argv.slice(2).map(a => { const i = a.indexOf('='); return [a.slice(0, i), a.slice(i + 1)]; }));
 const W = +(args.w || 1440), H = +(args.h || 1440);
 const out = args.out;
-const url = 'file://' + path.resolve(__dirname, '..', 'index.html') + `?render=1&w=${W}&h=${H}`;
+const url = 'file://' + path.resolve(__dirname, '..', args.page || 'index.html') + `?render=1&w=${W}&h=${H}`;
 
 async function openPage(browser) {
   const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
