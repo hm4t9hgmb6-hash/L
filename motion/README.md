@@ -28,10 +28,12 @@ sans transition CSS, sans minuteur et sans état conservé d'une image à l'autr
 - **Caméra** : elle cadre chaque état. Le zoom est calculé sur un ressort en échelle
   logarithmique.
 - **Sac qui court** (la mascotte, `assets/sac-qui-court.gif`) : il apparaît sur le ticket
-  de retrait, puis avance dans l'Île dynamique vers la boutique. Ses 10 images sont
-  rangées dans une planche (`tools/sprite.py`), et `seek(t)` choisit l'image à afficher :
-  le cycle est recalé à 0,5 s, un pas par croche, avec le pied au sol sur la grille.
-  Il est toujours posé sur le crème de son GIF (#FFF1E0), sans détourage.
+  de retrait, puis dans l'Île dynamique. Il y est d'abord une pastille de l'île compacte,
+  qui grandit avec l'île jusqu'à devenir sa grande vignette, comme une pochette d'album.
+  Ses 10 images sont rangées dans des planches (`tools/sprite.py`), et `seek(t)` choisit
+  l'image à afficher. Le cycle est recalé à 0,5 s, un pas par croche, avec le pied au sol
+  sur la grille, et chaque changement d'image tombe entre deux images vidéo. Il est
+  toujours posé sur le crème de son GIF (#FFF1E0), sans détourage.
 
 ## Aperçu
 
@@ -45,8 +47,8 @@ Ouvrir `index.html` dans un navigateur :
 
 ```sh
 cd tools
-# 0. planches d'images du sac qui court (pleine taille et petite)
-python3 -I sprite.py ../assets/sac-qui-court.gif ../assets/sac-course.png ../assets/sac-course-s.png
+# 0. planches d'images du sac qui court (pleine taille, petite et moyenne)
+python3 -I sprite.py ../assets/sac-qui-court.gif ../assets/sac-course.png ../assets/sac-course-s.png ../assets/sac-course-m.png
 # 1. musique : boucle de 14 s coupée sur un premier temps (mesure 22 du morceau)
 python3 -I cut_loop.py winter-breeze.mp3 43.9952 14.0 ../export/musique-boucle.wav 40
 # 2. sons d'interface calés sur leur crête, mixage et mastering (−14 LUFS, −1 dBTP)
@@ -74,7 +76,7 @@ morceau. Chaque temps (0,5 s) porte un événement :
 | 3 | clic « 30 min » | « Publier l'offre » | clic, le bouton devient le repère « −60 % » | chute sur la carte, rayon de 500 m |
 | 4 | les repères voisins apparaissent | clic sur le repère, la fiche s'ouvre | détail de l'offre et pastille | « + », quantité 2, total 8,00 € |
 | 5 | « Réserver », la fiche se replie | chargement | « C'est réservé » | ticket : le sac court, code 7K4P |
-| 6 | consigne au comptoir | île compacte 29:58 | île ouverte, le sac court vers la boutique | 29:56 |
+| 6 | consigne au comptoir | île compacte 29:58, le sac en pastille | l'île s'ouvre, le sac devient sa vignette | 29:56, le trajet avance |
 | 7 | notification commerçant | graphique du jour | survol « 16 h · +8,00 € » | retour au bouton « Nouvelle offre » |
 
 ## Crédits

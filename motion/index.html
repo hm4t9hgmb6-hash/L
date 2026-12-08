@@ -305,23 +305,26 @@ const codeCap = el(gCode, 'div', 't mut', 'left:-220px;width:440px;text-align:ce
 
 /* ---- 10. Dynamic Island ---- */
 const gIsC = el(inside, 'div', '', 'left:0;top:-60px');
-el(gIsC, 'div', '', 'left:-113px;top:-21px;width:42px;height:42px;border-radius:21px;background:var(--ink-2);display:flex;align-items:center;justify-content:center', icon('croissant', 22, '#fff'));
 el(gIsC, 'div', 't tab', 'right:-104px;top:-13px;color:#fff;font-size:27px;font-weight:600', '29:58');
 const gIsE = el(inside, 'div', '', 'left:0;top:-30px');
-el(gIsE, 'div', '', 'left:-252px;top:-62px;width:62px;height:62px;border-radius:18px;background:var(--ink-2);display:flex;align-items:center;justify-content:center', icon('croissant', 32, '#fff'));
-el(gIsE, 'div', 't', 'left:-172px;top:-58px;color:#fff;font-size:24px;font-weight:600', 'Boulangerie Marchand');
-el(gIsE, 'div', 't', 'left:-172px;top:-24px;color:var(--ink-muted);font-size:20px;font-weight:500', 'Retrait · code 7K4P');
-const isTimer = el(gIsE, 'div', 't tab', 'left:112px;top:-60px;width:140px;height:44px;display:flex;justify-content:flex-end;color:#fff;font-size:38px;font-weight:650');
+el(gIsE, 'div', 't', 'left:-122px;top:-60px;color:#fff;font-size:24px;font-weight:600', 'Boulangerie Marchand');
+el(gIsE, 'div', 't', 'left:-122px;top:-26px;color:var(--ink-muted);font-size:20px;font-weight:500', 'Retrait · code 7K4P');
+const isTimer = el(gIsE, 'div', 't tab', 'left:138px;top:-62px;width:140px;height:44px;display:flex;justify-content:flex-end;color:#fff;font-size:38px;font-weight:650');
 isTimer.innerHTML = '<span class="i">29:5</span><span class="i" style="position:relative;display:inline-block;clip-path:inset(-6px -2px -8px -2px)"></span>';
 const isRoll = isTimer.children[1];
-el(gIsE, 'div', 't', 'left:132px;width:120px;text-align:right;top:-14px;color:var(--ink-muted);font-size:17px;font-weight:500', 'restantes');
+el(gIsE, 'div', 't', 'left:158px;width:120px;text-align:right;top:-16px;color:var(--ink-muted);font-size:17px;font-weight:500', 'restantes');
 const isT57 = el(isRoll, 'span', '', 'position:relative;display:inline-block', '7');
 const isT56 = el(isRoll, 'span', '', 'left:0;top:0', '6');
-const routeTrack = el(gIsE, 'div', '', 'left:-252px;top:34px;width:470px;height:6px;border-radius:3px;background:#3A3531');
-const routeFill = el(gIsE, 'div', '', 'left:-252px;top:34px;height:6px;border-radius:3px;background:var(--orange)');
-const routeSac = el(gIsE, 'div', '', 'top:10px;width:54px;height:54px;border-radius:27px;background:var(--cream);overflow:hidden;margin-left:-27px');
-const sacSmall = sacSprite(routeSac, 'assets/sac-course-s.png', 40, 27, 27);
-el(gIsE, 'div', '', 'left:228px;top:24px', icon('store', 26, '#fff'));
+const ROUTE = { x: -122, w: 362 };
+const routeTrack = el(gIsE, 'div', '', 'left:' + ROUTE.x + 'px;top:44px;width:' + ROUTE.w + 'px;height:6px;border-radius:3px;background:#3A3531');
+const routeFill = el(gIsE, 'div', '', 'left:' + ROUTE.x + 'px;top:44px;height:6px;border-radius:3px;background:var(--orange)');
+const routeDot = el(gIsE, 'div', '', 'top:38px;width:18px;height:18px;border-radius:9px;background:#fff;margin-left:-9px');
+el(gIsE, 'div', '', 'left:252px;top:34px', icon('store', 26, '#fff'));
+// vignette du sac : pastille ronde dans l'île compacte, elle grandit avec l'île jusqu'à devenir
+// la grande vignette de l'île ouverte (même ressort que la forme, donc toujours dedans)
+const ART = 132;                                   // côté de la vignette ouverte
+const isArt = el(inside, 'div', '', 'left:' + (-ART / 2) + 'px;top:' + (-ART / 2) + 'px;width:' + ART + 'px;height:' + ART + 'px;background:var(--cream);overflow:hidden');
+const sacArt = sacSprite(isArt, 'assets/sac-course-m.png', ART * 0.76, ART / 2, ART / 2);
 
 /* ---- 11. notification commerçant ---- */
 const gToast = el(inside, 'div', '', 'left:-290px;top:-96px;width:580px;height:132px');
@@ -391,7 +394,7 @@ const poses = [
   [9.06, SP.morph, { w: 330 }],                                                         // « C'est réservé »
   [9.46, SP.morph, { cy: 100, w: 500, h: 510, r: 42, col: WHITE, cs: SP.colF, sh: 1 }],   // code
   [10.46, SP.morph, { cy: -60, w: 250, h: 64, r: 32, col: INK, cs: SP.colF, sh: 0.6 }],   // île compacte
-  [10.98, SP.morph, { cy: -30, w: 560, h: 176, r: 52 }],                                // île ouverte
+  [10.98, SP.morph, { cy: -30, w: 600, h: 176, r: 52 }],                                // île ouverte
   [11.96, SP.morph, { w: 580, h: 132, r: 34, col: WHITE, cs: SP.colF, sh: 1 }],           // notification
   [12.50, SP.morph, { cy: 150, w: 660, h: 520, r: 40 }],                                // graphique
   [13.46, SP.morph, { cx: 0, cy: 0, w: 320, h: 84, r: 42, col: INK, cs: SP.colF, sh: 0.7 }], // retour au bouton
@@ -416,7 +419,7 @@ const cams = [   // [instant, ressort, centre x, centre y, cadre monde l × h]
   [4.38, SP.cam, 0, 0, 540, 340], [5.00, SP.camSlow, 0, 12, 720, 720], [6.44, SP.cam, 0, 14, 880, 880, 720],   // en vertical, la fiche peut remplir la largeur
   [7.98, SP.cam, 0, 245, 640, 340], [8.38, SP.cam, 0, 245, 380, 380], [9.02, SP.cam, 0, 245, 520, 340],
   [9.40, SP.cam, 0, 100, 700, 720, 640], [10.42, SP.cam, 0, -60, 430, 300],
-  [10.94, SP.cam, 0, -30, 700, 420], [11.92, SP.cam, 0, -30, 730, 420], [12.46, SP.cam, 0, 150, 790, 700],
+  [10.94, SP.cam, 0, -30, 720, 420, 760], [11.92, SP.cam, 0, -30, 750, 420, 790], [12.46, SP.cam, 0, 150, 790, 700],
   [13.42, SP.cam, 0, 0, 520, 340],
 ];
 const FIT = VW < VH ? 0.9 : 1;   // en vertical, le cadre se resserre un peu en largeur
@@ -514,7 +517,14 @@ const qty = track([[7.52, 1, SP.roll], [9.2, 0, null]]), cta8 = track([[7.56, 1,
 const slText = track([[0.28, 1, SP.in], [2.30, 0, SP.out]]);
 const codeIn = [9.56, 9.68, 9.80, 9.92].map(t0 => vis(t0, 10.40, SP.pop));
 const isTick = track([[11.5, 1, SP.roll], [12.6, 0, null]]);
-const routeK = t => 0.05 + 0.17 * clamp((t - 11.06) / 0.9, 0, 1);   // le sac court à vitesse constante vers la boutique
+const routeK = t => 0.05 + 0.2 * clamp((t - 11.06) / 0.9, 0, 1);    // le point avance à vitesse constante vers la boutique
+const artT = {   // pastille de l'île compacte (centre −92, −60, Ø 42) → vignette ouverte (centre −278 + 66, −30)
+  x: track([[10.98, -300 + 22 + ART / 2, SP.morph], [13.0, -92, null]]),
+  y: track([[10.98, -30, SP.morph], [13.0, -60, null]]),
+  s: track([[10.98, ART, SP.morph], [13.0, 42, null]]),
+  r: track([[10.98, 30, SP.morph], [13.0, 21, null]]),
+  v: vis(10.60, 11.92),
+};
 const barIn = BARS.map((h, i) => track([[12.60 + i * 0.026, 1, SP.bar], [13.40, 0, SP.out]]));
 const dealIn = DEAL.map((h, i) => h ? track([[i === 8 ? 12.96 : 12.84 + (i - 6) * 0.05, 1, SP.pop], [13.40, 0, SP.out]]) : null);
 
@@ -646,7 +656,12 @@ function seek(T) {
   show(sacBig.box, V.sac(t), 8);
   const sf = sacFrame(t);
   sacBig.img.style.transform = 'translateX(' + px(-sf * sacBig.w) + ')';
-  sacSmall.img.style.transform = 'translateX(' + px(-sf * sacSmall.w) + ')';
+  sacArt.img.style.transform = 'translateX(' + px(-sf * sacArt.w) + ')';
+  if (show(isArt, artT.v(t), 6) > 0) {
+    const as = artT.s(t) / ART;
+    isArt.style.transform = 'translate(' + px(artT.x(t)) + ',' + px(artT.y(t)) + ') scale(' + as.toFixed(5) + ')';
+    isArt.style.borderRadius = px(artT.r(t) / as);
+  }
   show(codeLab, V.code(t)); show(codeCap, V.cap(t));
   codeLetters.forEach((e, i) => { const k = codeIn[i](t); show(e, k, 8); e.style.transform = 'translateY(' + px(-26 * (1 - clamp(k, 0, 1))) + ')'; });
   // ---- 10. île ----
@@ -656,7 +671,7 @@ function seek(T) {
   isT57.style.transform = 'translateY(' + px(-40 * tk) + ')'; isT57.style.opacity = clamp(1 - tk * 1.6, 0, 1).toFixed(3);
   isT56.style.transform = 'translateY(' + px(40 * (1 - tk)) + ')'; isT56.style.opacity = clamp(tk * 1.6 - 0.3, 0, 1).toFixed(3);
   const rkk = routeK(t);
-  routeFill.style.width = px(470 * rkk); routeSac.style.left = px(-252 + 470 * rkk);
+  routeFill.style.width = px(ROUTE.w * rkk); routeDot.style.left = px(ROUTE.x + ROUTE.w * rkk);
   // ---- 11. notification ----
   show(gToast, V.toast(t));
   // ---- 12. graphique ----
@@ -718,7 +733,7 @@ function soundEvents() {
   [8.5, 8.625, 8.75, 8.875].forEach((t, i) => ev.push({ t, k: 'spin', v: i, x: 0 }));   // le chargement tique en doubles-croches
   ev.push({ t: 9.02, k: 'success', x: 0 });
   [9.56, 9.68, 9.80, 9.92].forEach((t, i) => ev.push({ t: t + 0.05, k: 'letter', v: i, x: screenX(-112 + 75 * i, t + 0.05) }));
-  ev.push({ t: 10.52, k: 'island', x: 0 }, { t: 11.02, k: 'expand', x: 0 }, { t: 11.5, k: 'step', x: screenX(230, 11.5) },
+  ev.push({ t: 10.52, k: 'island', x: 0 }, { t: 11.02, k: 'expand', x: 0 }, { t: 11.5, k: 'step', x: screenX(250, 11.5) },
           { t: 12.02, k: 'notify', x: 0 });
   BARS.forEach((h, i) => ev.push({ t: 12.62 + i * 0.026 + 0.05, k: 'bar', v: i, x: screenX(-330 + X0 + i * (BW + GAP) + BW / 2, 12.67 + i * 0.026) }));
   ev.push({ t: 12.99, k: 'deal', x: screenX(BAR16.x, 12.99) }, { t: 13.04, k: 'tip', x: screenX(BAR16.x, 13.04) }, { t: 13.52, k: 'close', x: 0 });
